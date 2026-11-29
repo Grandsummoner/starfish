@@ -59,9 +59,10 @@ typedef struct {
     uint16_t seq_length;                /* 1..256 (synth up to 16 bars) */
     uint8_t drum_kit;                   /* 0..9 */
     uint8_t synth_vol;                  /* 0..100 */
+    uint8_t arp_vol;                    /* 0..100 */
     uint8_t drum_vol;                   /* 0..100 */
     uint8_t duck_amt;                   /* 0..100 */
-    uint8_t duck_src;                   /* 0..7 drum voice index */
+    uint8_t duck_src;                   /* reserved (0 = BD kick) */
     uint8_t drum_bus;                   /* 0..5 */
     uint8_t drum_preset;                /* 0..11=presets, 12=CLEAR/CUSTOM */
     uint8_t midi_synth_ch;              /* 0=OMNI, 1..16 */
@@ -165,10 +166,21 @@ static int8_t cur_patch_gain_db;
 
 static sf_loop_ev_t synth_loop[SYNTH_LOOP_MAX] PLAT_POOL;
 static volatile uint16_t synth_loop_cnt;
+static volatile uint16_t loop_holdoff_ticks;
+static volatile uint8_t loop_has_unquant;
 static volatile uint8_t rec_armed;
 static volatile uint8_t loop_play_active[SF_MAX_VOICES];
 static volatile uint8_t loop_play_note[SF_MAX_VOICES];
 static volatile uint32_t loop_play_rem_us[SF_MAX_VOICES];
+static volatile uint32_t panel_held_mask;
+typedef struct {
+    uint8_t active;
+    uint8_t in_note;
+    uint8_t cnt;
+    uint8_t notes[4];
+} sf_midi_slot_t;
+static sf_midi_slot_t midi_live_slots[32];
+static volatile uint8_t midi_live_cnt;
 
 static volatile uint8_t prog_active;
 static volatile uint8_t prog_cur_bar;
@@ -202,9 +214,9 @@ typedef struct {
     uint8_t voice_mode;
     uint8_t at_dest;
     uint8_t synth_vol;
+    uint8_t arp_vol;
     uint8_t drum_vol;
     uint8_t duck_amt;
-    uint8_t duck_src;
     uint8_t drum_kit;
     uint8_t drum_bus;
     uint8_t drum_mute;
@@ -659,6 +671,7 @@ static void sync_patch_cfg(void)
     uint32_t f = plat_lock();
     mem_copy(&eng.patch, &set.patch, (uint32_t)sizeof(sf_preset_t));
     eng.synth_vol = set.synth_vol;
+    eng.arp_vol = set.arp_vol;
     eng.patch_gain_db = cur_patch_gain_db;
     eng.hp_plugged = (uint8_t)(hp == 0 ? 0u : (hp == 1 ? 1u : 255u));
     sf_dsp_set_cfg(&eng);
@@ -675,10 +688,11 @@ static void sync_engine_cfg(void)
     eng.seq_length = set.seq_length;
     eng.drum_kit = set.drum_kit;
     eng.synth_vol = set.synth_vol;
+    eng.arp_vol = set.arp_vol;
     eng.patch_gain_db = cur_patch_gain_db;
     eng.drum_vol = set.drum_vol;
     eng.duck_amt = set.duck_amt;
-    eng.duck_src = set.duck_src;
+    eng.duck_src = 0u;
     eng.audio_out_mode = set.audio_out_mode;
     eng.hp_plugged = (uint8_t)(hp == 0 ? 0u : (hp == 1 ? 1u : 255u));
     eng.drum_bus = set.drum_bus;
@@ -696,6 +710,7 @@ static void sync_engine_cfg(void)
     eng.arp_accent = set.arp_accent;
     eng.rand_chaos = set.rand_chaos;
     eng.rand_style = set.rand_style;
+    eng.seq_playing = seq_playing ? 1u : 0u;
     mem_copy(eng.seq_pat, set.seq_pat, (uint32_t)sizeof(set.seq_pat));
     eng.drum_mute = set.drum_mute;
     mem_copy(eng.drum_tune, set.drum_tune, (uint32_t)sizeof(set.drum_tune));
@@ -788,6 +803,20 @@ static void load_preset(uint8_t bank, uint8_t prog)
         set.arp_octs = sf_arp_octs(&set.patch);
         arp_active = sf_arp_on(&set.patch);
         set.arp_latch = sf_arp_latch(&set.patch);
+    }
+    if (arp_active || set.arp_latch) {
+        prog_active = 0u;
+        prog_held_cnt = 0u;
+        prog_held_rem_steps = 0u;
+        prog_free_rem_us = 0u;
+    } else {
+        uint32_t i_clr;
+        uint32_t f_clr = plat_lock();
+        for (i_clr = 0u; i_clr < NKEYS; i_clr++) arp_latch_buf[i_clr] = 0u;
+        for (i_clr = 0u; i_clr < 4u; i_clr++) arp_midi_latch_mask[i_clr] = 0u;
+        arp_order_cnt = 0u;
+        arp_cur_note = -1;
+        plat_unlock(f_clr);
     }
     set_dirty = 0u;
     unsaved_random = 0u;
@@ -995,6 +1024,7 @@ static void settings_defaults(void)
     set.seq_length = 16u;
     set.drum_kit = 0u;
     set.synth_vol = 78u;
+    set.arp_vol = 100u;
     set.drum_vol = 92u;
     set.duck_amt = 35u;
     set.duck_src = 0u;
@@ -1058,9 +1088,10 @@ static void load_all_from_store(int allow_ble_start)
         if (set.seq_length < 1u || set.seq_length > SF_SYNTH_MAX_STEPS) set.seq_length = 16u;
         if (set.drum_kit >= SF_DRUM_KITS) set.drum_kit = 0u;
         if (set.synth_vol > 100u) set.synth_vol = 78u;
+        if (set.arp_vol > 100u) set.arp_vol = 100u;
         if (set.drum_vol > 100u) set.drum_vol = 92u;
         if (set.duck_amt > 100u) set.duck_amt = 35u;
-        if (set.duck_src >= SF_DRUM_VOICES) set.duck_src = 0u;
+        set.duck_src = 0u;
         if (set.drum_bus >= SF_NBUS) set.drum_bus = 0u;
         if (set.midi_synth_ch > 16u) set.midi_synth_ch = 1u;
         if (set.midi_drum_ch > 16u) set.midi_drum_ch = 10u;
@@ -1108,6 +1139,7 @@ static void load_all_from_store(int allow_ble_start)
         mem_copy(&patch_baseline, &set.patch, (uint32_t)sizeof(sf_preset_t));
         patch_compare_ab = 0u;
         arp_active = sf_arp_on(&set.patch);
+        if (arp_active || set.arp_latch) prog_active = 0u;
         /* Never call ble_start() inside app_init(): radio IRQs lock top RAM before audio/USB/timer5 init */
         if (allow_ble_start)
             plat_ble_enable(set.ble_off ? 0 : 1);
@@ -1417,7 +1449,11 @@ static void resolve_prog_bar(uint8_t style_idx, uint32_t bar_idx, uint32_t total
     uint32_t safe_bar = bar_idx % tot;
     uint8_t sec = prog_section_for_bar(safe_bar, tot);
     uint8_t sc[7], sc_len;
-    uint32_t sub_bar = safe_bar & 3u, cycle_idx = safe_bar >> 2, i, j;
+    uint32_t slow2 = (tot >= 8u) ? 1u : 0u;
+    uint32_t sub_bar = slow2 ? ((safe_bar >> 1) & 3u) : (safe_bar & 3u);
+    uint32_t repeat_bar = slow2 ? (safe_bar & 1u) : 0u;
+    uint32_t cycle_idx = slow2 ? (safe_bar >> 3) : (safe_bar >> 2);
+    uint32_t i, j;
     uint8_t use_turn, deg, ext, raw_cnt = 3u;
     int32_t raw[6], voiced[6], base_root, croot, n3, n5;
     uint8_t third_s, fifth_s, is_min, is_dim, is_aug, art, is_minimal = 0u, v_cnt = 0u;
@@ -1435,6 +1471,10 @@ static void resolve_prog_bar(uint8_t style_idx, uint32_t bar_idx, uint32_t total
     use_turn = ((cycle_idx & 1u) && sub_bar >= 2u) || sec == PROG_SEC_BRIDGE || sec == PROG_SEC_END;
     deg = use_turn ? def->turn[sub_bar] : def->deg[sub_bar];
     ext = def->ext[sub_bar];
+    if (repeat_bar) {
+        if (ext == PROG_EXT_SUS4) ext = PROG_EXT_NONE;
+        else if ((sec == PROG_SEC_CHORUS || sec == PROG_SEC_BRIDGE) && ext == PROG_EXT_NONE && sub_bar == 3u) ext = PROG_EXT_7;
+    }
 
     base_root = 48 + (int32_t)(root_pc % 12u) + (int32_t)transpose;
     croot = prog_diatonic_note(sc, sc_len, base_root, (int32_t)deg);
@@ -1446,7 +1486,6 @@ static void resolve_prog_bar(uint8_t style_idx, uint32_t bar_idx, uint32_t total
     if (ext == PROG_EXT_7) {
         raw[raw_cnt++] = prog_diatonic_note(sc, sc_len, base_root, (int32_t)deg + 6);
     } else if (ext == PROG_EXT_9) {
-        raw[raw_cnt++] = prog_diatonic_note(sc, sc_len, base_root, (int32_t)deg + 6);
         raw[raw_cnt++] = prog_diatonic_note(sc, sc_len, base_root, (int32_t)deg + 8);
     }
 
@@ -1468,18 +1507,18 @@ static void resolve_prog_bar(uint8_t style_idx, uint32_t bar_idx, uint32_t total
     art = def->def_art;
     if (sec == PROG_SEC_INTRO) {
         if (tot >= 8u && safe_bar == 0u) { art = PROG_ART_MINIMAL; is_minimal = 1u; }
-        else art = (safe_bar & 1u) ? PROG_ART_STRUM : PROG_ART_PAD;
+        else art = PROG_ART_PAD;
     } else if (sec == PROG_SEC_VERSE) {
-        art = (sub_bar == 3u) ? def->alt_art : def->def_art;
+        art = def->def_art;
     } else if (sec == PROG_SEC_BRIDGE) {
-        art = (sub_bar == 2u) ? PROG_ART_STRUM : PROG_ART_RIFF;
+        art = def->alt_art;
     } else if (sec == PROG_SEC_BREAK) {
         art = PROG_ART_MINIMAL;
         is_minimal = 1u;
     } else if (sec == PROG_SEC_CHORUS) {
-        art = (sub_bar & 1u) ? def->alt_art : def->def_art;
+        art = def->alt_art;
     } else if (sec == PROG_SEC_END) {
-        art = (tot >= 8u && safe_bar == tot - 1u) ? PROG_ART_STRUM : PROG_ART_STAB;
+        art = (tot >= 8u && safe_bar == tot - 1u) ? PROG_ART_PAD : def->def_art;
     }
     out->art = art;
     out->is_min = is_minimal;
@@ -1509,17 +1548,19 @@ static void resolve_prog_bar(uint8_t style_idx, uint32_t bar_idx, uint32_t total
         if (raw_cnt >= 4u) voiced[v_cnt++] = clamp(raw[3] + 12, 36, 88);
     } else if ((voicing & 3u) == 3u) { /* OCT BASS */
         voiced[v_cnt++] = clamp(raw[0] - 12, 32, 84);
-        for (i = 0u; i < raw_cnt && v_cnt < 6u; i++) voiced[v_cnt++] = clamp(raw[i], 32, 84);
-    } else { /* VOICE LD */
-        int32_t ctr = 64 + ((safe_bar & 1u) ? 1 : 0);
+        for (i = 0u; i < raw_cnt && v_cnt < 5u; i++) voiced[v_cnt++] = clamp(raw[i], 32, 84);
+    } else { /* VOICE LD: invariant 1-oct window preserves common tones & 1-2st steps */
+        int32_t lo_win = clamp(base_root + 9, 53, 64);
         for (i = 0u; i < raw_cnt; i++) {
             int32_t v = raw[i];
-            while (v < ctr - 7) v += 12;
-            while (v > ctr + 7) v -= 12;
-            v = clamp(v, 40, 84);
-            uint8_t dup = 0u;
-            for (j = 0u; j < v_cnt; j++) if (voiced[j] == v) { dup = 1u; break; }
-            if (!dup) voiced[v_cnt++] = v;
+            while (v < lo_win) v += 12;
+            while (v >= lo_win + 12) v -= 12;
+            v = clamp(v, 48, 84);
+            {
+                uint8_t dup = 0u;
+                for (j = 0u; j < v_cnt; j++) if (voiced[j] == v) { dup = 1u; break; }
+                if (!dup) voiced[v_cnt++] = v;
+            }
         }
         for (i = 0u; i + 1u < v_cnt; i++) {
             for (j = i + 1u; j < v_cnt; j++) {
@@ -1548,6 +1589,66 @@ static void prog_release_notes(void)
     }
 }
 
+static void disarm_prog_for_arp(void)
+{
+    if (prog_active) {
+        prog_active = 0u;
+        prog_release_notes();
+    }
+}
+
+static void arp_clear_holds(uint8_t turn_off_arp, uint8_t turn_off_latch)
+{
+    uint32_t i;
+    int8_t cn;
+    uint32_t f = plat_lock();
+    if (turn_off_arp) arp_active = 0u;
+    if (turn_off_latch) set.arp_latch = 0u;
+    for (i = 0u; i < NKEYS; i++) {
+        if (turn_off_arp) arp_held[i] = 0u;
+        if (turn_off_latch) arp_latch_buf[i] = 0u;
+    }
+    for (i = 0u; i < 4u; i++) {
+        if (turn_off_arp) arp_midi_mask[i] = 0u;
+        if (turn_off_latch) arp_midi_latch_mask[i] = 0u;
+    }
+    if (turn_off_arp) {
+        arp_order_cnt = 0u;
+    } else if (turn_off_latch) {
+        uint8_t nw = 0u;
+        for (i = 0u; i < arp_order_cnt; i++) {
+            uint16_t tok = arp_order_buf[i];
+            if ((tok & 0xFF00u) == 0x0100u) {
+                uint8_t pk = (uint8_t)(tok & 0xFFu);
+                if (pk < NKEYS && arp_held[pk]) arp_order_buf[nw++] = tok;
+            } else if ((tok & 0xFF00u) == 0x0200u) {
+                uint8_t mn = (uint8_t)(tok & 127u);
+                if ((arp_midi_mask[mn >> 5] >> (mn & 31u)) & 1u) arp_order_buf[nw++] = tok;
+            }
+        }
+        arp_order_cnt = nw;
+    }
+    if (turn_off_arp || turn_off_latch) {
+        arp_pos = 0u;
+        arp_tick_us = 0u;
+        arp_grid_step = 0u;
+        arp_sync_armed = 0u;
+        arp_walk_idx = 0u;
+        arp_rot_ms = 0u;
+        arp_rot_offset = 0u;
+    }
+    cn = arp_cur_note;
+    if (turn_off_arp || turn_off_latch) arp_cur_note = -1;
+    plat_unlock(f);
+    if ((turn_off_arp || turn_off_latch) && cn >= 0) sf_dsp_note_off((uint8_t)cn);
+}
+
+static void disarm_arp_for_prog(void)
+{
+    if (!arp_active && !set.arp_latch && arp_cur_note < 0) return;
+    arp_clear_holds(1u, 1u);
+}
+
 static void prog_recount_held(void)
 {
     uint32_t k, cnt = 0u;
@@ -1559,10 +1660,48 @@ static void prog_recount_held(void)
     prog_trig_key_cnt = (uint8_t)(cnt > 255u ? 255u : cnt);
 }
 
+static void prog_apply_pad_notes(const uint8_t *notes, uint8_t cnt, uint8_t vel, uint16_t gate_steps, uint32_t step_us)
+{
+    uint8_t to_off[6], to_off_cnt = 0u;
+    uint8_t to_on[6], to_on_cnt = 0u;
+    uint32_t i, j, f;
+
+    f = plat_lock();
+    for (i = 0u; i < prog_held_cnt && i < 6u; i++) {
+        uint8_t hn = prog_held_notes[i], keep = 0u;
+        for (j = 0u; j < cnt && j < 6u; j++) {
+            if (notes[j] == hn) { keep = 1u; break; }
+        }
+        if (!keep) to_off[to_off_cnt++] = hn;
+    }
+    for (i = 0u; i < cnt && i < 6u; i++) {
+        uint8_t nn = notes[i], had = 0u;
+        for (j = 0u; j < prog_held_cnt && j < 6u; j++) {
+            if (prog_held_notes[j] == nn) { had = 1u; break; }
+        }
+        if (!had) to_on[to_on_cnt++] = nn;
+    }
+    prog_held_cnt = cnt > 6u ? 6u : cnt;
+    for (i = 0u; i < prog_held_cnt; i++) prog_held_notes[i] = notes[i];
+    prog_held_rem_steps = gate_steps;
+    prog_free_rem_us = (uint32_t)gate_steps * step_us;
+    plat_unlock(f);
+
+    for (i = 0u; i < to_off_cnt; i++) {
+        sf_dsp_note_off(to_off[i]);
+        send_midi_note_off(to_off[i]);
+    }
+    for (i = 0u; i < to_on_cnt; i++) {
+        sf_dsp_note_on(to_on[i], vel);
+        send_midi_note_on(to_on[i], vel);
+    }
+}
+
 static void prog_trigger_step(uint32_t bar_idx, uint32_t step_in_bar, uint32_t step_us)
 {
     sf_prog_bar_t bar;
-    uint8_t trig_notes[6], trig_cnt = 0u, gate_steps = 0u, vel = 92u;
+    uint8_t trig_notes[6], trig_cnt = 0u, gate_steps = 0u, vel = 90u;
+    uint8_t gate_on, eff_art, add_strum = 0u;
     uint32_t i;
 
     if (!prog_active || set.prog_style == 0u) return;
@@ -1571,12 +1710,19 @@ static void prog_trigger_step(uint32_t bar_idx, uint32_t step_in_bar, uint32_t s
     prog_cur_bar = (uint8_t)(bar_idx % (set.prog_bars < 4u ? 4u : (set.prog_bars > 16u ? 16u : set.prog_bars)));
     prog_cur_step = (uint8_t)(step_in_bar & 15u);
 
-    if (set.prog_mode == 1u && prog_trig_key_cnt > 0u) return;
+    if (set.prog_mode == 1u && prog_trig_key_cnt > 0u) {
+        if (prog_held_cnt > 0u) prog_release_notes();
+        return;
+    }
 
     resolve_prog_bar(set.prog_style, prog_cur_bar, set.prog_bars, set.root, set.scale, set.prog_voicing, prog_transpose, &bar);
     if (bar.note_cnt == 0u) return;
 
+    gate_on = (sf_gate_shape(&set.patch) > 0u && sf_gate_depth(&set.patch) >= 20u) ? 1u : 0u;
+    eff_art = (gate_on && !bar.is_min) ? PROG_ART_PAD : bar.art;
+
     if (bar.is_min) {
+        if (step_in_bar == 0u && prog_held_cnt > 0u) prog_release_notes();
         if (bar.section == PROG_SEC_BREAK && step_in_bar == 12u) {
             trig_notes[trig_cnt++] = bar.notes[0];
             if (bar.note_cnt > 1u) trig_notes[trig_cnt++] = bar.notes[bar.note_cnt - 1u];
@@ -1586,58 +1732,72 @@ static void prog_trigger_step(uint32_t bar_idx, uint32_t step_in_bar, uint32_t s
             if (bar.note_cnt > 1u) trig_notes[trig_cnt++] = bar.notes[1];
             gate_steps = 6u; vel = 62u;
         }
-    } else if (bar.art == PROG_ART_PAD) {
+    } else if (eff_art == PROG_ART_PAD) {
         if (step_in_bar == 0u) {
             for (i = 0u; i < bar.note_cnt; i++) trig_notes[trig_cnt++] = bar.notes[i];
-            gate_steps = 15u; vel = 86u;
+            gate_steps = 17u;
+            vel = (bar.section == PROG_SEC_CHORUS) ? 88u : 82u;
         }
-    } else if (bar.art == PROG_ART_STAB) {
-        if (step_in_bar == 0u || step_in_bar == 3u || step_in_bar == 6u || step_in_bar == 8u || step_in_bar == 11u || step_in_bar == 14u) {
+    } else if (eff_art == PROG_ART_STAB) {
+        if (step_in_bar == 0u || step_in_bar == 6u || step_in_bar == 8u || step_in_bar == 14u) {
             for (i = 0u; i < bar.note_cnt; i++) trig_notes[trig_cnt++] = bar.notes[i];
             gate_steps = 2u;
-            vel = (step_in_bar == 0u || step_in_bar == 8u) ? 94u : 78u;
+            vel = (step_in_bar == 0u || step_in_bar == 8u) ? 92u : 78u;
         }
-    } else if (bar.art == PROG_ART_OFFBEAT) {
-        if (step_in_bar == 0u) {
-            trig_notes[trig_cnt++] = bar.notes[0];
-            gate_steps = 3u; vel = 84u;
-        } else if (step_in_bar == 2u || step_in_bar == 6u || step_in_bar == 10u || step_in_bar == 14u) {
+    } else if (eff_art == PROG_ART_OFFBEAT) {
+        if (step_in_bar == 2u || step_in_bar == 6u || step_in_bar == 10u || step_in_bar == 14u) {
             for (i = 0u; i < bar.note_cnt; i++) trig_notes[trig_cnt++] = bar.notes[i];
             gate_steps = 2u; vel = 88u;
         }
-    } else if (bar.art == PROG_ART_STRUM) {
-        if (step_in_bar < bar.note_cnt) {
-            trig_notes[trig_cnt++] = bar.notes[step_in_bar];
-            gate_steps = (uint8_t)(14u - step_in_bar);
-            vel = (uint8_t)(80u + step_in_bar * 3u);
-        } else if (step_in_bar == 10u && bar.note_cnt >= 2u) {
-            trig_notes[trig_cnt++] = bar.notes[1];
-            trig_notes[trig_cnt++] = bar.notes[bar.note_cnt - 1u];
-            gate_steps = 4u; vel = 72u;
-        }
-    } else if (bar.art == PROG_ART_RIFF) {
+    } else if (eff_art == PROG_ART_STRUM) {
         if ((step_in_bar & 1u) == 0u) {
-            uint8_t pool[4] = {
-                bar.notes[0],
-                bar.note_cnt > 1u ? bar.notes[1] : (uint8_t)clamp((int32_t)bar.notes[0] + 3, 24, 108),
-                bar.note_cnt > 2u ? bar.notes[2] : (uint8_t)clamp((int32_t)bar.notes[0] + 7, 24, 108),
-                bar.notes[bar.note_cnt - 1u]
-            };
-            uint32_t ridx = (step_in_bar >> 1) & 3u;
-            trig_notes[trig_cnt++] = bar.notes[0];
-            if (step_in_bar != 0u) {
-                trig_cnt = 0u;
+            uint32_t sidx = step_in_bar >> 1;
+            if (sidx < bar.note_cnt) {
+                trig_notes[trig_cnt++] = bar.notes[sidx];
+                gate_steps = (uint8_t)(15u - step_in_bar);
+                vel = (uint8_t)(78u + sidx * 4u);
+                if (step_in_bar > 0u) add_strum = 1u;
             }
-            if (pool[ridx] != bar.notes[0] || trig_cnt == 0u) {
-                trig_notes[trig_cnt++] = pool[ridx];
+        }
+    } else if (eff_art == PROG_ART_RIFF) {
+        if ((step_in_bar & 1u) == 0u) {
+            uint8_t nnote;
+            if ((step_in_bar & 3u) == 0u) {
+                nnote = bar.notes[0];
+                vel = (step_in_bar == 0u || step_in_bar == 8u) ? 92u : 84u;
+            } else if (step_in_bar == 14u && bar.note_cnt > 1u) {
+                nnote = bar.notes[1];
+                vel = 76u;
+            } else {
+                nnote = bar.notes[bar.note_cnt - 1u];
+                vel = 78u;
             }
-            gate_steps = (ridx & 1u) ? 1u : 2u;
-            vel = (step_in_bar & 7u) == 0u ? 94u : 80u;
+            trig_notes[trig_cnt++] = nnote;
+            gate_steps = 2u;
         }
     }
 
     if (trig_cnt == 0u) return;
     if (set.prog_mode == 2u && trig_cnt > 4u) trig_cnt = 4u;
+
+    if (eff_art == PROG_ART_PAD && !bar.is_min) {
+        prog_apply_pad_notes(trig_notes, trig_cnt, vel, gate_steps, step_us);
+        return;
+    }
+    if (add_strum) {
+        uint32_t f = plat_lock();
+        for (i = 0u; i < trig_cnt && prog_held_cnt < 6u; i++) {
+            prog_held_notes[prog_held_cnt++] = trig_notes[i];
+        }
+        prog_held_rem_steps = gate_steps;
+        prog_free_rem_us = (uint32_t)gate_steps * step_us;
+        plat_unlock(f);
+        for (i = 0u; i < trig_cnt; i++) {
+            sf_dsp_note_on(trig_notes[i], vel);
+            send_midi_note_on(trig_notes[i], vel);
+        }
+        return;
+    }
 
     prog_release_notes();
     {
@@ -1715,6 +1875,40 @@ static void midi_in(uint32_t pkt, int port)
         if (!arp_active && !suppress_raw) {
             int8_t ivs[4];
             uint32_t cnt = chord_intervals(ivs), i;
+            uint8_t in_n = (uint8_t)(d1 & 127u);
+            uint8_t prev_off_notes[4], prev_off_cnt = 0u, rec_notes[4], rec_cnt = 0u;
+            uint8_t rec_n = (uint8_t)(cnt > 4u ? 4u : cnt);
+            for (i = 0; i < rec_n; i++) {
+                rec_notes[i] = (uint8_t)clamp((int32_t)q + ivs[i], 12, 119);
+            }
+            rec_cnt = rec_n;
+            {
+                int32_t match = -1, empty = -1;
+                uint32_t lf2 = plat_lock();
+                for (i = 0u; i < 32u; i++) {
+                    if (midi_live_slots[i].active) {
+                        if (midi_live_slots[i].in_note == in_n && match < 0) match = (int32_t)i;
+                    } else if (empty < 0) {
+                        empty = (int32_t)i;
+                    }
+                }
+                if (match >= 0) {
+                    uint8_t k2;
+                    prev_off_cnt = midi_live_slots[match].cnt;
+                    for (k2 = 0u; k2 < prev_off_cnt && k2 < 4u; k2++) prev_off_notes[k2] = midi_live_slots[match].notes[k2];
+                    midi_live_slots[match].cnt = rec_cnt;
+                    for (k2 = 0u; k2 < rec_cnt; k2++) midi_live_slots[match].notes[k2] = rec_notes[k2];
+                } else if (empty >= 0 && rec_cnt > 0u) {
+                    uint8_t k2;
+                    midi_live_slots[empty].active = 1u;
+                    midi_live_slots[empty].in_note = in_n;
+                    midi_live_slots[empty].cnt = rec_cnt;
+                    for (k2 = 0u; k2 < rec_cnt; k2++) midi_live_slots[empty].notes[k2] = rec_notes[k2];
+                    if (midi_live_cnt < 255u) midi_live_cnt++;
+                }
+                plat_unlock(lf2);
+            }
+            for (i = 0u; i < prev_off_cnt; i++) sf_dsp_note_off(prev_off_notes[i]);
             if (rec_armed && !count_in_active) {
                 uint32_t bpm_v = (uint32_t)(set.bpm < 1u ? 1u : (set.bpm > 380u ? 380u : set.bpm));
                 uint32_t base_step_us = (uint32_t)(15000000ULL / (uint64_t)bpm_v);
@@ -1726,6 +1920,7 @@ static void midi_in(uint32_t pkt, int port)
                     tick_acc_us = 0u;
                     loop_cycle_us = 0u;
                     seq_playing = 1u;
+                    eng.seq_playing = 1u;
                 }
                 {
                     uint32_t sw = set.swing < 50u ? 50u : (set.swing > 75u ? 75u : set.swing);
@@ -1746,34 +1941,35 @@ static void midi_in(uint32_t pkt, int port)
                         ev->holdoff_ms = 220u;
                         ev->rec_start_ms = rec_tick_ms;
                         ev->quant = set.rec_quant ? 1u : 0u;
+                        if (!ev->quant) loop_has_unquant = 1u;
+                        loop_holdoff_ticks = 225u;
                         ev->active_src = 2u;
-                        ev->active_key = d1 & 127u;
+                        ev->active_key = in_n;
                     }
                 }
                 plat_unlock(lf);
             }
-            for (i = 0; i < cnt; i++) {
-                uint8_t nn = (uint8_t)clamp((int32_t)q + ivs[i], 12, 119);
-                sf_dsp_note_on(nn, d2);
+            for (i = 0; i < rec_cnt; i++) {
+                sf_dsp_note_on(rec_notes[i], d2);
             }
         }
     } else if (type == 0x80u || (type == 0x90u && d2 == 0u)) {
-        int8_t ivs[4];
-        uint32_t cnt = chord_intervals(ivs), i;
-        uint8_t q = quantize_note((int32_t)d1);
+        uint8_t rel_notes[4], rel_cnt = 0u;
+        uint8_t in_n = (uint8_t)(d1 & 127u);
+        uint32_t i;
         uint32_t bpm_v = (uint32_t)(set.bpm < 1u ? 1u : (set.bpm > 380u ? 380u : set.bpm));
         uint32_t base_step_us = (uint32_t)(15000000ULL / (uint64_t)bpm_v);
         uint32_t len = set.seq_length < 1u ? 1u : (set.seq_length > SF_SYNTH_MAX_STEPS ? SF_SYNTH_MAX_STEPS : set.seq_length);
         uint64_t max_dur64 = (uint64_t)base_step_us * (uint64_t)len;
         uint32_t max_dur = max_dur64 > 0xFFFFFFFFULL ? 0xFFFFFFFFu : (uint32_t)max_dur64;
-        uint32_t w = (uint32_t)(d1 & 127u) >> 5;
-        uint32_t bbit = 1u << (uint32_t)(d1 & 31u);
+        uint32_t w = (uint32_t)in_n >> 5;
+        uint32_t bbit = 1u << (uint32_t)(in_n & 31u);
         uint32_t f = plat_lock();
         arp_midi_mask[w] &= ~bbit;
         if (!set.arp_latch)
-            arp_order_remove((uint16_t)(0x0200u | (d1 & 127u)));
+            arp_order_remove((uint16_t)(0x0200u | in_n));
         for (i = 0; i < synth_loop_cnt; i++) {
-            if (synth_loop[i].active_src == 2u && synth_loop[i].active_key == (d1 & 127u)) {
+            if (synth_loop[i].active_src == 2u && synth_loop[i].active_key == in_n) {
                 uint32_t held_ms = rec_tick_ms - synth_loop[i].rec_start_ms;
                 uint32_t dur_us = held_ms * 1000u;
                 uint32_t min_d = base_step_us / 2u;
@@ -1785,13 +1981,24 @@ static void midi_in(uint32_t pkt, int port)
                 synth_loop[i].active_key = 0xFFu;
             }
         }
+        for (i = 0u; i < 32u; i++) {
+            if (midi_live_slots[i].active && midi_live_slots[i].in_note == in_n) {
+                uint8_t k2;
+                rel_cnt = midi_live_slots[i].cnt;
+                for (k2 = 0u; k2 < rel_cnt && k2 < 4u; k2++) rel_notes[k2] = midi_live_slots[i].notes[k2];
+                midi_live_slots[i].active = 0u;
+                midi_live_slots[i].cnt = 0u;
+                if (midi_live_cnt > 0u) midi_live_cnt--;
+                break;
+            }
+        }
         plat_unlock(f);
         prog_midi_mask[w] &= ~bbit;
         prog_recount_held();
         if (prog_active && set.prog_style > 0u && set.prog_mode == 0u && prog_trig_key_cnt == 0u) {
             prog_release_notes();
         }
-        for (i = 0; i < cnt; i++) sf_dsp_note_off((uint8_t)clamp((int32_t)q + ivs[i], 12, 119));
+        for (i = 0; i < rel_cnt; i++) sf_dsp_note_off(rel_notes[i]);
     } else if (type == 0xA0u) {
         sf_dsp_aftertouch(quantize_note((int32_t)d1), d2);
     } else if (type == 0xD0u) {
@@ -1802,7 +2009,7 @@ static void midi_in(uint32_t pkt, int port)
         else if (d1 == 71u) { set.patch.f1_res = d2 & 127u; set_dirty = 1u; sync_patch_cfg(); }
         else if (d1 == 7u) { set.synth_vol = (uint8_t)(((uint32_t)(d2 & 127u) * 100u) / 127u); sync_patch_cfg(); }
         else if (d1 == 121u) { sf_dsp_set_pitch_bend(0); sf_dsp_set_mod_wheel(0u); }
-        else if (d1 == 120u || d1 == 123u) sf_dsp_panic();
+        else if (d1 == 120u || d1 == 123u) app_panic();
     } else if (type == 0xC0u) {
         load_preset(set.bank, d1);
     } else if (type == 0xE0u) {
@@ -1891,9 +2098,27 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 void app_panic(void)
 {
     uint32_t k;
-    for (k = 0u; k < NKEYS; k++) prog_panel_held[k] = 0u;
-    for (k = 0u; k < 4u; k++) prog_midi_mask[k] = 0u;
+    uint32_t f = plat_lock();
+    for (k = 0u; k < NKEYS; k++) {
+        prog_panel_held[k] = 0u;
+        arp_held[k] = 0u;
+        arp_latch_buf[k] = 0u;
+    }
+    for (k = 0u; k < 4u; k++) {
+        prog_midi_mask[k] = 0u;
+        arp_midi_mask[k] = 0u;
+        arp_midi_latch_mask[k] = 0u;
+    }
+    for (k = 0u; k < 32u; k++) {
+        midi_live_slots[k].active = 0u;
+        midi_live_slots[k].cnt = 0u;
+    }
+    midi_live_cnt = 0u;
+    panel_held_mask = 0u;
+    arp_order_cnt = 0u;
+    arp_cur_note = -1;
     prog_trig_key_cnt = 0u;
+    plat_unlock(f);
     seq_fill_mask = 0u;
     eng.fx_riser_on = 0u;
     eng.fx_wash_on = 0u;
@@ -1909,8 +2134,11 @@ void app_tick(void)
     uint32_t base_step_us = (uint32_t)(15000000ULL / (uint64_t)bpm_v);
     uint32_t i;
     rec_tick_ms++;
-    for (i = 0; i < synth_loop_cnt; i++) {
-        if (synth_loop[i].holdoff_ms > 0u) synth_loop[i].holdoff_ms--;
+    if (loop_holdoff_ticks > 0u) {
+        loop_holdoff_ticks--;
+        for (i = 0; i < synth_loop_cnt; i++) {
+            if (synth_loop[i].holdoff_ms > 0u) synth_loop[i].holdoff_ms--;
+        }
     }
     if (count_in_active) {
         uint32_t beat_us = (uint32_t)(60000000ULL / (uint64_t)bpm_v);
@@ -1923,11 +2151,13 @@ void app_tick(void)
             } else {
                 count_in_active = 0u;
                 count_in_beat = 0u;
-                seq_step = 0u;
-                seq_total_steps = 0u;
+                seq_step = (uint16_t)(1u % len);
+                seq_total_steps = 1u;
                 tick_acc_us = 0u;
                 loop_cycle_us = 0u;
                 seq_playing = 1u;
+                eng.seq_playing = 1u;
+                sf_dsp_gate_sync(0u);
                 {
                     uint32_t d;
                     for (d = 0; d < SF_DRUM_VOICES; d++) {
@@ -1969,11 +2199,13 @@ void app_tick(void)
             }
         }
 
-        for (i = 0; i < synth_loop_cnt; i++) {
-            if (!synth_loop[i].quant && synth_loop[i].holdoff_ms == 0u) {
-                uint32_t o = synth_loop[i].off_us;
-                if (o >= prev_cyc && o < loop_cycle_us) {
-                    loop_trigger_note(synth_loop[i].note, synth_loop[i].vel, synth_loop[i].dur_us);
+        if (loop_has_unquant) {
+            for (i = 0; i < synth_loop_cnt; i++) {
+                if (!synth_loop[i].quant && synth_loop[i].holdoff_ms == 0u) {
+                    uint32_t o = synth_loop[i].off_us;
+                    if (o >= prev_cyc && o < loop_cycle_us) {
+                        loop_trigger_note(synth_loop[i].note, synth_loop[i].vel, synth_loop[i].dur_us);
+                    }
                 }
             }
         }
@@ -1983,8 +2215,11 @@ void app_tick(void)
             uint32_t d;
             uint32_t dlen = eff_drum_loop_len(len);
             uint32_t dstep = (uint32_t)seq_step % dlen;
+            uint32_t cur_tstep = seq_total_steps;
             tick_acc_us -= step_us;
             seq_total_steps++;
+
+            if ((cur_tstep & 1u) == 0u) sf_dsp_gate_sync(cur_tstep);
 
             if (prog_held_cnt > 0u) {
                 if (prog_held_rem_steps > 1u) prog_held_rem_steps--;
@@ -2025,8 +2260,8 @@ void app_tick(void)
 
             if (!arp_active && prog_active && set.prog_style > 0u) {
                 uint32_t ptot = (uint32_t)(set.prog_bars < 4u ? 4u : (set.prog_bars > 16u ? 16u : set.prog_bars));
-                uint32_t pbar = (seq_total_steps >> 4) % ptot;
-                uint32_t pstep = seq_total_steps & 15u;
+                uint32_t pbar = (cur_tstep >> 4) % ptot;
+                uint32_t pstep = cur_tstep & 15u;
                 prog_trigger_step(pbar, pstep, base_step_us);
             }
         } else if (seq_fill_mask) {
@@ -2091,8 +2326,6 @@ void app_tick(void)
     }
     arp_prev_seq_play = seq_playing;
     if (arp_active) {
-        uint8_t notes_sorted[40], notes_ord[40];
-        uint32_t k, n_notes = 0u, n_ord = 0u;
         static const uint32_t RATE_DIV[SF_NARP_RATE] = {
             60000000u, 40000000u, 30000000u, 45000000u, 20000000u,
             15000000u, 22500000u, 10000000u, 7500000u, 5000000u
@@ -2104,45 +2337,25 @@ void app_tick(void)
         uint32_t rate_us = RATE_DIV[r_idx] / bpm_v;
         uint32_t sw = set.swing < 50u ? 50u : (set.swing > 75u ? 75u : set.swing);
         uint32_t octs = set.arp_octs < 1u ? 1u : (set.arp_octs > 3u ? 3u : set.arp_octs);
-        for (k = 0; k < NKEYS && n_notes < 40u; k++) {
-            if (arp_held[k] || (set.arp_latch && arp_latch_buf[k]))
-                notes_sorted[n_notes++] = (uint8_t)clamp(53 + (int32_t)k + (int32_t)set.octave * 12, 12, 119);
+        uint32_t k;
+        uint8_t any_arp = 0u;
+        for (k = 0; k < NKEYS; k++) {
+            if (arp_held[k] || (set.arp_latch && arp_latch_buf[k])) { any_arp = 1u; break; }
         }
-        for (k = 0; k < 128u && n_notes < 40u; k++) {
-            uint32_t w = k >> 5, bbit = 1u << (k & 31u);
-            if ((arp_midi_mask[w] & bbit) || (set.arp_latch && (arp_midi_latch_mask[w] & bbit)))
-                notes_sorted[n_notes++] = (uint8_t)clamp((int32_t)k, 12, 119);
-        }
-        for (k = 0; k + 1u < n_notes; k++) {
-            uint32_t m;
-            for (m = k + 1u; m < n_notes; m++) {
-                if (notes_sorted[m] < notes_sorted[k]) {
-                    uint8_t tmp = notes_sorted[k]; notes_sorted[k] = notes_sorted[m]; notes_sorted[m] = tmp;
-                }
-            }
-        }
-        for (k = 0; k < arp_order_cnt && n_ord < 40u; k++) {
-            uint16_t tok = arp_order_buf[k];
-            if ((tok & 0xFF00u) == 0x0100u) {
-                uint8_t pk = (uint8_t)(tok & 0xFFu);
-                if (pk < NKEYS && (arp_held[pk] || set.arp_latch))
-                    notes_ord[n_ord++] = (uint8_t)clamp(53 + (int32_t)pk + (int32_t)set.octave * 12, 12, 119);
-            } else if ((tok & 0xFF00u) == 0x0200u) {
-                uint8_t mn = (uint8_t)(tok & 127u);
-                uint32_t w = mn >> 5, bbit = 1u << (mn & 31u);
-                if ((arp_midi_mask[w] & bbit) || set.arp_latch)
-                    notes_ord[n_ord++] = (uint8_t)clamp((int32_t)mn, 12, 119);
+        if (!any_arp) {
+            for (k = 0; k < 4u; k++) {
+                if (arp_midi_mask[k] || (set.arp_latch && arp_midi_latch_mask[k])) { any_arp = 1u; break; }
             }
         }
         if (arp_cur_note >= 0) {
             arp_gate_us += 1000u;
             uint64_t g_lim64 = ((uint64_t)rate_us * (uint64_t)set.arp_gate) / 100ULL;
-            if ((uint64_t)arp_gate_us >= g_lim64) {
+            if (!any_arp || (uint64_t)arp_gate_us >= g_lim64) {
                 sf_dsp_note_off((uint8_t)arp_cur_note);
                 arp_cur_note = -1;
             }
         }
-        if (n_notes == 0u) {
+        if (!any_arp) {
             arp_tick_us = 0u;
             arp_pos = 0u;
             arp_grid_step = 0u;
@@ -2152,16 +2365,14 @@ void app_tick(void)
             arp_rot_offset = 0u;
         } else {
             uint8_t is_rot = (set.arp_mode >= SF_ARP_ROT_S) ? 1u : 0u;
-            uint32_t rot_n = (is_rot && n_notes > SF_MAX_VOICES) ? SF_MAX_VOICES : n_notes;
-            uint32_t rot_total = rot_n * octs;
             uint8_t synced_now = 0u;
             uint32_t cur_arp_us;
-            if (is_rot && rot_total > 0u) {
+            if (is_rot) {
                 uint32_t rot_period_ms = (set.arp_mode == SF_ARP_ROT_S) ? 2400u : (set.arp_mode == SF_ARP_ROT_M) ? 750u : 220u;
                 arp_rot_ms++;
                 if (arp_rot_ms >= rot_period_ms) {
                     arp_rot_ms = 0u;
-                    arp_rot_offset = (uint8_t)((arp_rot_offset + 1u) % rot_total);
+                    arp_rot_offset++;
                 }
             } else {
                 arp_rot_ms = 0u;
@@ -2203,59 +2414,107 @@ void app_tick(void)
                 : rate_us;
             if (cur_arp_us < 1000u) cur_arp_us = 1000u;
             if (arp_tick_us >= cur_arp_us) {
-                uint32_t total = is_rot ? rot_total : (n_notes * octs), idx = 0u;
+                uint8_t notes_sorted[40], notes_ord[40];
+                uint32_t n_notes = 0u, n_ord = 0u;
+                uint32_t rot_n, rot_total, total, idx = 0u;
                 uint32_t grid_idx = arp_grid_step;
                 uint8_t is_downbeat = ((grid_idx % (uint32_t)BEAT_DIV[r_idx]) == 0u) ? 1u : 0u;
                 uint8_t dens = set.arp_density < 10u ? 100u : (set.arp_density > 100u ? 100u : set.arp_density);
                 uint8_t acc = set.arp_accent > 100u ? 35u : set.arp_accent;
                 uint8_t base_n, pick_oct;
-                arp_tick_us -= cur_arp_us;
-                arp_gate_us = 0u;
-                if (arp_cur_note >= 0) {
-                    sf_dsp_note_off((uint8_t)arp_cur_note);
-                    arp_cur_note = -1;
+
+                for (k = 0; k < NKEYS && n_notes < 40u; k++) {
+                    if (arp_held[k] || (set.arp_latch && arp_latch_buf[k]))
+                        notes_sorted[n_notes++] = (uint8_t)clamp(53 + (int32_t)k + (int32_t)set.octave * 12, 12, 119);
                 }
-                if (set.arp_mode == SF_ARP_RND) {
-                    idx = xorshift32() % total;
-                } else if (set.arp_mode == SF_ARP_RND_WALK) {
-                    int32_t step = (xorshift32() & 1u) ? 1 : -1;
-                    int32_t nw = (int32_t)arp_walk_idx + step;
-                    if (nw < 0) nw = (int32_t)total - 1;
-                    if (nw >= (int32_t)total) nw = 0;
-                    arp_walk_idx = (uint8_t)nw;
-                    idx = (uint32_t)nw;
-                } else if (set.arp_mode == SF_ARP_DN) {
-                    idx = (total - 1u) - (arp_pos % total);
-                } else if (set.arp_mode == SF_ARP_UPDN && total > 1u) {
-                    uint32_t cyc = (total - 1u) * 2u;
-                    uint32_t p = arp_pos % cyc;
-                    idx = p < total ? p : cyc - p;
-                } else if (is_rot) {
-                    idx = (arp_pos + (uint32_t)arp_rot_offset) % total;
-                } else {
-                    idx = arp_pos % total;
-                }
-                arp_pos = (uint8_t)((arp_pos + 1u) % (total * 2u));
-                arp_grid_step = (r_idx == 5u && seq_playing) ? (uint32_t)seq_step : (arp_grid_step + 1u);
-                if (dens >= 100u || (is_downbeat && dens >= 25u) || ((xorshift32() % 100u) < dens)) {
-                    uint8_t vel;
-                    if (set.arp_mode == SF_ARP_ORDER && n_ord > 0u) {
-                        uint32_t ot = n_ord * octs;
-                        uint32_t oidx = idx % ot;
-                        base_n = notes_ord[oidx % n_ord];
-                        pick_oct = (uint8_t)(oidx / n_ord);
-                    } else {
-                        uint32_t pool_len = is_rot ? rot_n : n_notes;
-                        base_n = notes_sorted[idx % pool_len];
-                        pick_oct = (uint8_t)(idx / pool_len);
+                for (k = 0; k < 4u && n_notes < 40u; k++) {
+                    uint32_t m = arp_midi_mask[k] | (set.arp_latch ? arp_midi_latch_mask[k] : 0u);
+                    while (m && n_notes < 40u) {
+                        uint32_t bit = 0u;
+                        uint32_t t = m;
+                        while ((t & 1u) == 0u) { t >>= 1; bit++; }
+                        m &= ~(1u << bit);
+                        notes_sorted[n_notes++] = (uint8_t)clamp((int32_t)((k << 5) + bit), 12, 119);
                     }
-                    if (acc == 0u) vel = 106u;
-                    else if (is_downbeat) vel = (uint8_t)(90u + ((uint32_t)acc * 37u) / 100u);
-                    else vel = (uint8_t)(96u - ((uint32_t)acc * 36u) / 100u);
-                    uint8_t nn = quantize_note((int32_t)base_n + (int32_t)pick_oct * 12);
-                    sf_dsp_note_on(nn, vel);
-                    arp_cur_note = (int8_t)nn;
-                    arp_trig_seq++;
+                }
+                for (k = 0; k + 1u < n_notes; k++) {
+                    uint32_t m;
+                    for (m = k + 1u; m < n_notes; m++) {
+                        if (notes_sorted[m] < notes_sorted[k]) {
+                            uint8_t tmp = notes_sorted[k]; notes_sorted[k] = notes_sorted[m]; notes_sorted[m] = tmp;
+                        }
+                    }
+                }
+                if (set.arp_mode == SF_ARP_ORDER) {
+                    for (k = 0; k < arp_order_cnt && n_ord < 40u; k++) {
+                        uint16_t tok = arp_order_buf[k];
+                        if ((tok & 0xFF00u) == 0x0100u) {
+                            uint8_t pk = (uint8_t)(tok & 0xFFu);
+                            if (pk < NKEYS && (arp_held[pk] || set.arp_latch))
+                                notes_ord[n_ord++] = (uint8_t)clamp(53 + (int32_t)pk + (int32_t)set.octave * 12, 12, 119);
+                        } else if ((tok & 0xFF00u) == 0x0200u) {
+                            uint8_t mn = (uint8_t)(tok & 127u);
+                            uint32_t w = mn >> 5, bbit = 1u << (mn & 31u);
+                            if ((arp_midi_mask[w] & bbit) || set.arp_latch)
+                                notes_ord[n_ord++] = (uint8_t)clamp((int32_t)mn, 12, 119);
+                        }
+                    }
+                }
+                if (n_notes == 0u) {
+                    arp_tick_us = 0u;
+                } else {
+                    rot_n = (is_rot && n_notes > SF_MAX_VOICES) ? SF_MAX_VOICES : n_notes;
+                    rot_total = rot_n * octs;
+                    if (is_rot && rot_total > 0u) arp_rot_offset %= (uint8_t)rot_total;
+                    total = is_rot ? rot_total : (n_notes * octs);
+                    arp_tick_us -= cur_arp_us;
+                    arp_gate_us = 0u;
+                    if (arp_cur_note >= 0) {
+                        sf_dsp_note_off((uint8_t)arp_cur_note);
+                        arp_cur_note = -1;
+                    }
+                    if (set.arp_mode == SF_ARP_RND) {
+                        idx = xorshift32() % total;
+                    } else if (set.arp_mode == SF_ARP_RND_WALK) {
+                        int32_t step = (xorshift32() & 1u) ? 1 : -1;
+                        int32_t nw = (int32_t)arp_walk_idx + step;
+                        if (nw < 0) nw = (int32_t)total - 1;
+                        if (nw >= (int32_t)total) nw = 0;
+                        arp_walk_idx = (uint8_t)nw;
+                        idx = (uint32_t)nw;
+                    } else if (set.arp_mode == SF_ARP_DN) {
+                        idx = (total - 1u) - (arp_pos % total);
+                    } else if (set.arp_mode == SF_ARP_UPDN && total > 1u) {
+                        uint32_t cyc = (total - 1u) * 2u;
+                        uint32_t p = arp_pos % cyc;
+                        idx = p < total ? p : cyc - p;
+                    } else if (is_rot) {
+                        idx = (arp_pos + (uint32_t)arp_rot_offset) % total;
+                    } else {
+                        idx = arp_pos % total;
+                    }
+                    arp_pos = (uint8_t)((arp_pos + 1u) % (total * 2u));
+                    arp_grid_step = (r_idx == 5u && seq_playing) ? (uint32_t)seq_step : (arp_grid_step + 1u);
+                    if (dens >= 100u || (is_downbeat && dens >= 25u) || ((xorshift32() % 100u) < dens)) {
+                        uint8_t vel;
+                        if (set.arp_mode == SF_ARP_ORDER && n_ord > 0u) {
+                            uint32_t ot = n_ord * octs;
+                            uint32_t oidx = idx % ot;
+                            base_n = notes_ord[oidx % n_ord];
+                            pick_oct = (uint8_t)(oidx / n_ord);
+                        } else {
+                            uint32_t pool_len = is_rot ? rot_n : n_notes;
+                            base_n = notes_sorted[idx % pool_len];
+                            pick_oct = (uint8_t)(idx / pool_len);
+                        }
+                        if (acc == 0u) vel = 106u;
+                        else if (is_downbeat) vel = (uint8_t)(90u + ((uint32_t)acc * 37u) / 100u);
+                        else vel = (uint8_t)(96u - ((uint32_t)acc * 36u) / 100u);
+                        uint8_t nn = quantize_note((int32_t)base_n + (int32_t)pick_oct * 12);
+                        sf_dsp_arp_note_on(nn, vel);
+                        arp_cur_note = (int8_t)nn;
+                        arp_trig_seq++;
+                    }
                 }
             }
         }
@@ -2267,6 +2526,27 @@ void app_tick(void)
             sf_dsp_note_off((uint8_t)arp_cur_note);
             arp_cur_note = -1;
         }
+    }
+    {
+        static uint16_t idle_gate_ticks;
+        uint8_t kill_stuck = 0u;
+        uint32_t wf = plat_lock();
+        if (!panel_held_mask && !midi_live_cnt && !seq_playing && !count_in_active &&
+            prog_held_cnt == 0u && arp_cur_note < 0 && !arp_active) {
+            if (sf_dsp_any_gated()) {
+                if (idle_gate_ticks < 20u) idle_gate_ticks++;
+                if (idle_gate_ticks >= 20u) {
+                    idle_gate_ticks = 0u;
+                    kill_stuck = 1u;
+                }
+            } else {
+                idle_gate_ticks = 0u;
+            }
+        } else {
+            idle_gate_ticks = 0u;
+        }
+        plat_unlock(wf);
+        if (kill_stuck) sf_dsp_all_notes_off();
     }
 }
 
@@ -2476,6 +2756,7 @@ static void release_all_keys(void)
         arp_held[k] = 0u;
         prog_panel_held[k] = 0u;
     }
+    panel_held_mask = 0u;
     prog_recount_held();
     prog_release_notes();
     if (arp_cur_note >= 0) {
@@ -2502,9 +2783,9 @@ static void mem_arm_toggle(uint32_t now)
         mem_snap.voice_mode = set.voice_mode;
         mem_snap.at_dest = set.at_dest;
         mem_snap.synth_vol = set.synth_vol;
+        mem_snap.arp_vol = set.arp_vol;
         mem_snap.drum_vol = set.drum_vol;
         mem_snap.duck_amt = set.duck_amt;
-        mem_snap.duck_src = set.duck_src;
         mem_snap.drum_kit = set.drum_kit;
         mem_snap.drum_bus = set.drum_bus;
         mem_snap.drum_mute = set.drum_mute;
@@ -2549,9 +2830,9 @@ static void mem_recall(uint32_t now)
     set.voice_mode = mem_snap.voice_mode;
     set.at_dest = mem_snap.at_dest;
     set.synth_vol = mem_snap.synth_vol;
+    set.arp_vol = mem_snap.arp_vol;
     set.drum_vol = mem_snap.drum_vol;
     set.duck_amt = mem_snap.duck_amt;
-    set.duck_src = mem_snap.duck_src;
     set.drum_kit = mem_snap.drum_kit;
     set.drum_bus = mem_snap.drum_bus;
     set.drum_mute = mem_snap.drum_mute;
@@ -2560,6 +2841,14 @@ static void mem_recall(uint32_t now)
         set.drum_decay[i] = mem_snap.drum_decay[i];
         set.drum_tone[i] = mem_snap.drum_tone[i];
         set.drum_level[i] = mem_snap.drum_level[i];
+    }
+    {
+        uint32_t lf = plat_lock();
+        for (i = 0u; i < NKEYS; i++) arp_latch_buf[i] = 0u;
+        for (i = 0u; i < 4u; i++) arp_midi_latch_mask[i] = 0u;
+        arp_order_cnt = 0u;
+        arp_cur_note = -1;
+        plat_unlock(lf);
     }
     arp_active = mem_snap.arp_active;
     set.arp_mode = mem_snap.arp_mode;
@@ -2574,6 +2863,10 @@ static void mem_recall(uint32_t now)
     set.prog_bars = mem_snap.prog_bars;
     set.prog_voicing = mem_snap.prog_voicing;
     set.prog_mode = mem_snap.prog_mode;
+    if (arp_active || set.arp_latch) {
+        arp_active = 1u;
+        prog_active = 0u;
+    }
     set_dirty = 1u;
     mark_drum_mix_dirty(now);
     sync_engine_cfg();
@@ -2685,6 +2978,8 @@ static void execute_confirm_action(uint32_t now)
         if (tgt == 0u || tgt == 2u) {
             uint32_t f = plat_lock();
             synth_loop_cnt = 0u;
+            loop_holdoff_ticks = 0u;
+            loop_has_unquant = 0u;
             rec_armed = 0u;
             count_in_active = 0u;
             plat_unlock(f);
@@ -2913,7 +3208,7 @@ static void knob_label_val(uint8_t k, char lbl[16], char val[16], int32_t *pct)
     } else if (ui.page == PAGE_HOME && sub == 2u) {
         if (k == 0u) { text_copy(lbl, "SYNTH LVL", 16u); int_text(set.synth_vol, val); text_cat(val, "%"); *pct = set.synth_vol; }
         else if (k == 1u) { text_copy(lbl, "KICK DUCK", 16u); int_text(set.duck_amt, val); text_cat(val, "%"); *pct = set.duck_amt; }
-        else if (k == 2u) { text_copy(lbl, "DUCK SRC", 16u); text_copy(val, DRUM_NAMES[set.duck_src % SF_DRUM_VOICES], 16u); *pct = ((int32_t)(set.duck_src % SF_DRUM_VOICES) * 100) / 7; }
+        else if (k == 2u) { text_copy(lbl, "ARP LVL", 16u); int_text(set.arp_vol, val); text_cat(val, "%"); *pct = set.arp_vol; }
         else { text_copy(lbl, "DRM LVL", 16u); int_text(set.drum_vol, val); text_cat(val, "%"); *pct = set.drum_vol; }
     } else if (ui.page == PAGE_HOME && sub == 1u) {
         if (k == 0u) {
@@ -3091,7 +3386,8 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
             if (k == 0u) {
                 set.prog_style = (uint8_t)(((int32_t)set.prog_style + (d > 0 ? 1 : 16)) % 17);
                 prog_active = (set.prog_style > 0u) ? 1u : 0u;
-                if (!prog_active) prog_release_notes();
+                if (prog_active) disarm_arp_for_prog();
+                else prog_release_notes();
             } else if (k == 1u) {
                 set.prog_bars = (uint8_t)clamp((int32_t)set.prog_bars + (d > 0 ? 1 : -1), 4, 16);
             } else if (k == 2u) {
@@ -3106,10 +3402,17 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
             else if (k == 2u) set.arp_gate = (uint8_t)clamp((int32_t)set.arp_gate + d * 5, 20, 95);
             else set.arp_accent = (uint8_t)clamp((int32_t)set.arp_accent + d * 5, 0, 100);
         } else {
-            if (k == 0u) { arp_active = arp_active ? 0u : 1u; if (!arp_active) set.arp_latch = 0u; }
-            else if (k == 1u) { set.arp_latch = set.arp_latch ? 0u : 1u; if (set.arp_latch) arp_active = 1u; }
-            else if (k == 2u) set.arp_mode = (uint8_t)(((int32_t)set.arp_mode + d + (int32_t)SF_NARP_MODE * 2) % (int32_t)SF_NARP_MODE);
-            else set.arp_rate = (uint8_t)(((int32_t)set.arp_rate + d + (int32_t)SF_NARP_RATE * 2) % (int32_t)SF_NARP_RATE);
+            if (k == 0u) {
+                if (arp_active) arp_clear_holds(1u, 1u);
+                else { arp_active = 1u; disarm_prog_for_arp(); }
+            } else if (k == 1u) {
+                if (set.arp_latch) arp_clear_holds(0u, 1u);
+                else { set.arp_latch = 1u; arp_active = 1u; disarm_prog_for_arp(); }
+            } else if (k == 2u) {
+                set.arp_mode = (uint8_t)(((int32_t)set.arp_mode + d + (int32_t)SF_NARP_MODE * 2) % (int32_t)SF_NARP_MODE);
+            } else {
+                set.arp_rate = (uint8_t)(((int32_t)set.arp_rate + d + (int32_t)SF_NARP_RATE * 2) % (int32_t)SF_NARP_RATE);
+            }
         }
     } else if (ui.page == PAGE_SEQ) {
         uint8_t tr = ui.sel_drum % SF_DRUM_VOICES;
@@ -3181,7 +3484,7 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
     } else if (ui.page == PAGE_HOME && sub == 2u) {
         if (k == 0u) set.synth_vol = (uint8_t)clamp((int32_t)set.synth_vol + d * 4, 0, 100);
         else if (k == 1u) set.duck_amt = (uint8_t)clamp((int32_t)set.duck_amt + d * 4, 0, 100);
-        else if (k == 2u) set.duck_src = (uint8_t)(((int32_t)set.duck_src + d + 16) % 8);
+        else if (k == 2u) set.arp_vol = (uint8_t)clamp((int32_t)set.arp_vol + d * 4, 0, 100);
         else set.drum_vol = (uint8_t)clamp((int32_t)set.drum_vol + d * 4, 0, 100);
     } else if (ui.page == PAGE_HOME && sub == 1u) {
         if (k == 0u) {
@@ -3238,6 +3541,38 @@ static void cycle_page_btn(uint32_t now, uint8_t target, const char *t, const ch
     ui.redraw = 1u;
 }
 
+static void reconcile_released_keys(uint32_t keys)
+{
+    uint32_t k, i;
+    uint8_t touched_prog = 0u;
+    for (k = 0u; k < NKEYS; k++) {
+        if ((keys >> k) & 1u) continue;
+        if (ui.held_chord_cnt[k] > 0u) {
+            for (i = 0u; i < ui.held_chord_cnt[k]; i++) {
+                uint8_t nn = ui.held_notes[k][i];
+                sf_dsp_note_off(nn);
+                send_midi_note_off(nn);
+            }
+            ui.held_chord_cnt[k] = 0u;
+            panel_held_mask &= ~(1u << k);
+        }
+        if (arp_held[k]) {
+            arp_held[k] = 0u;
+            if (!set.arp_latch) arp_order_remove((uint16_t)(0x0100u | k));
+        }
+        if (prog_panel_held[k]) {
+            prog_panel_held[k] = 0u;
+            touched_prog = 1u;
+        }
+    }
+    if (touched_prog) {
+        prog_recount_held();
+        if (prog_active && set.prog_style > 0u && set.prog_mode == 0u && prog_trig_key_cnt == 0u) {
+            prog_release_notes();
+        }
+    }
+}
+
 static void input(uint32_t now)
 {
     uint32_t b = plat_buttons();
@@ -3269,7 +3604,7 @@ static void input(uint32_t now)
         ui.about_until = 0u;
         sf_dsp_stop_jingle();
         ui.redraw = 1u;
-        if (!kdown) { ui.prev_btn = b; ui.prev_keys = keys; return; }
+        if (!kdown) { reconcile_released_keys(keys); ui.prev_btn = b; ui.prev_keys = keys; return; }
     }
 
     if (down || kdown) { ui.last_menu_ms = now; ui.last_activity_ms = now; }
@@ -3380,12 +3715,14 @@ static void input(uint32_t now)
     if (ui.conf_type != CONF_NONE) {
         if ((down >> B_OCTUP) & 1u) {
             execute_confirm_action(now);
+            reconcile_released_keys(keys);
             ui.prev_btn = b; ui.prev_keys = keys; return;
         }
         if ((down >> B_OCTDN) & 1u) {
             ui.conf_type = CONF_NONE;
             ui.page = PAGE_HOME;
             show_hud_badge(now, "CANCELLED", "NO CHANGES MADE", COL_LABEL, 800u);
+            reconcile_released_keys(keys);
             ui.prev_btn = b; ui.prev_keys = keys; return;
         }
         if ((down >> B_SEL) & 1u) {
@@ -3404,10 +3741,12 @@ static void input(uint32_t now)
                 target_bankx_slot = ui.conf_bx_slot;
                 ui.redraw = 1u;
             }
+            reconcile_released_keys(keys);
             ui.prev_btn = b; ui.prev_keys = keys; return;
         }
         if ((down >> B_SAVE) & 1u && ui.conf_type == CONF_SAVE) {
             execute_confirm_action(now);
+            reconcile_released_keys(keys);
             ui.prev_btn = b; ui.prev_keys = keys; return;
         }
         if (down & ~((1u << B_SAVE) | (1u << B_REC))) {
@@ -3430,8 +3769,13 @@ static void input(uint32_t now)
         if ((down >> B_OCTUP) & 1u || (down >> B_OCTDN) & 1u) {
             ui.arp_combo_used = 1u;
             ui.arp_hold_start = 0u;
-            set.arp_latch = set.arp_latch ? 0u : 1u;
-            if (set.arp_latch) arp_active = 1u;
+            if (set.arp_latch) {
+                arp_clear_holds(0u, 1u);
+            } else {
+                set.arp_latch = 1u;
+                arp_active = 1u;
+                disarm_prog_for_arp();
+            }
             sync_engine_cfg();
             show_hud_badge(now, set.arp_latch ? "LATCH ON" : "LATCH OFF", set.arp_latch ? "ARP NOTES HELD" : "FREEZE RELEASED", COL_AMBER, 1050u);
             down &= ~((1u << B_OCTUP) | (1u << B_OCTDN));
@@ -3599,17 +3943,46 @@ static void input(uint32_t now)
     }
     if ((down >> B_PLAY) & 1u) {
         uint8_t was_playing;
+        uint32_t bpm_v = (uint32_t)(set.bpm < 1u ? 1u : (set.bpm > 380u ? 380u : set.bpm));
+        uint32_t base_step_us = (uint32_t)(15000000ULL / (uint64_t)bpm_v);
+        uint32_t len = set.seq_length < 1u ? 1u : (set.seq_length > SF_SYNTH_MAX_STEPS ? SF_SYNTH_MAX_STEPS : set.seq_length);
         uint32_t f = plat_lock();
         was_playing = seq_playing;
         count_in_active = 0u;
         count_in_beat = 0u;
         if (seq_playing) {
             seq_playing = 0u;
+            eng.seq_playing = 0u;
         } else {
-            seq_step = 0u; seq_total_steps = 0u; tick_acc_us = 0u; loop_cycle_us = 0u; seq_playing = 1u;
+            seq_step = (uint16_t)(1u % len);
+            seq_total_steps = 1u;
+            tick_acc_us = 0u;
+            loop_cycle_us = 0u;
+            seq_playing = 1u;
+            eng.seq_playing = 1u;
         }
         plat_unlock(f);
-        if (was_playing) stop_loop_playback();
+        if (was_playing) {
+            stop_loop_playback();
+            prog_release_notes();
+        } else {
+            uint32_t d;
+            sf_dsp_gate_sync(0u);
+            for (d = 0; d < SF_DRUM_VOICES; d++) {
+                if ((set.drum_mute >> d) & 1u) continue;
+                if (set.seq_pat[d][0]) sf_dsp_trigger_drum((uint8_t)d, set.seq_pat[d][0] > 1u ? 124u : 100u);
+            }
+            for (i = 0; i < synth_loop_cnt; i++) {
+                if (synth_loop[i].quant && synth_loop[i].holdoff_ms == 0u && synth_loop[i].step == 0u) {
+                    uint32_t dur = (uint32_t)synth_loop[i].len_steps * base_step_us;
+                    if (dur < 20000u) dur = base_step_us;
+                    loop_trigger_note(synth_loop[i].note, synth_loop[i].vel, dur);
+                }
+            }
+            if (!arp_active && prog_active && set.prog_style > 0u) {
+                prog_trigger_step(0u, 0u, base_step_us);
+            }
+        }
         ui.redraw = 1u;
     }
     if ((down >> B_OCTDN) & 1u) {
@@ -3638,6 +4011,7 @@ static void input(uint32_t now)
             if (ui.page == PAGE_ARP && ui.sub[PAGE_ARP] == 2u) {
                 prog_active = prog_active ? 0u : 1u;
                 if (prog_active) {
+                    disarm_arp_for_prog();
                     if (set.prog_style == 0u) set.prog_style = 1u;
                     show_hud_badge(now, "PROGRESSIONS ON", PROG_STYLES[set.prog_style].name, COL_CYAN, 1050u);
                 } else {
@@ -3647,25 +4021,10 @@ static void input(uint32_t now)
             } else if (!arp_active) {
                 arp_active = 1u;
                 set.arp_latch = 1u;
+                disarm_prog_for_arp();
                 show_hud_badge(now, "ARP + LATCH ON", "HOLD KEYS TO FREEZE", COL_AMBER, 1050u);
             } else {
-                int8_t cn;
-                uint32_t f = plat_lock();
-                arp_active = 0u;
-                set.arp_latch = 0u;
-                for (i = 0u; i < NKEYS; i++) {
-                    arp_held[i] = 0u;
-                    arp_latch_buf[i] = 0u;
-                }
-                for (i = 0u; i < 4u; i++) {
-                    arp_midi_mask[i] = 0u;
-                    arp_midi_latch_mask[i] = 0u;
-                }
-                arp_order_cnt = 0u;
-                cn = arp_cur_note;
-                arp_cur_note = -1;
-                plat_unlock(f);
-                if (cn >= 0) sf_dsp_note_off((uint8_t)cn);
+                arp_clear_holds(1u, 1u);
                 show_hud_badge(now, "ARP + LATCH OFF", "FREE PLAY MODE", COL_CYAN, 900u);
             }
             mark_drum_mix_dirty(now);
@@ -3875,10 +4234,28 @@ static void input(uint32_t now)
                         uint32_t bpm_v = (uint32_t)(set.bpm < 1u ? 1u : (set.bpm > 380u ? 380u : set.bpm));
                         uint32_t step_us = (uint32_t)(15000000ULL / (uint64_t)bpm_v);
                         prog_transpose = (int8_t)clamp(53 + (int32_t)k + (int32_t)set.octave * 12 - (60 + (int32_t)(set.root % 12u)), -12, 12);
-                        if (was_empty && !seq_playing) {
-                            prog_free_step = 0u;
-                            prog_free_step_us = 0u;
-                            prog_trigger_step(0u, 0u, step_us);
+                        if (was_empty) {
+                            if (!seq_playing) {
+                                prog_free_step = 0u;
+                                prog_free_step_us = 0u;
+                                sf_dsp_gate_sync(0u);
+                                prog_trigger_step(0u, 0u, step_us);
+                            } else {
+                                uint32_t ptot = (uint32_t)(set.prog_bars < 4u ? 4u : (set.prog_bars > 16u ? 16u : set.prog_bars));
+                                uint32_t cur_tstep = seq_total_steps > 0u ? (seq_total_steps - 1u) : 0u;
+                                uint32_t pbar = (cur_tstep >> 4) % ptot;
+                                uint32_t pstep = cur_tstep & 15u;
+                                sf_prog_bar_t bchk;
+                                resolve_prog_bar(set.prog_style, pbar, set.prog_bars, set.root, set.scale, set.prog_voicing, prog_transpose, &bchk);
+                                if (!bchk.is_min && (bchk.art == PROG_ART_PAD || (sf_gate_shape(&set.patch) > 0u && sf_gate_depth(&set.patch) >= 20u))) {
+                                    prog_trigger_step(pbar, 0u, step_us);
+                                    if (pstep > 0u) {
+                                        uint32_t fl = plat_lock();
+                                        prog_held_rem_steps = (uint16_t)(17u - pstep);
+                                        plat_unlock(fl);
+                                    }
+                                }
+                            }
                         }
                         suppress_raw = 1u;
                     } else if (set.prog_mode == 1u && was_empty) {
@@ -3899,6 +4276,7 @@ static void input(uint32_t now)
                             tick_acc_us = 0u;
                             loop_cycle_us = 0u;
                             seq_playing = 1u;
+                            eng.seq_playing = 1u;
                         }
                         {
                             uint32_t sw = set.swing < 50u ? 50u : (set.swing > 75u ? 75u : set.swing);
@@ -3921,6 +4299,8 @@ static void input(uint32_t now)
                                 ev->holdoff_ms = 220u;
                                 ev->rec_start_ms = rec_tick_ms;
                                 ev->quant = set.rec_quant ? 1u : 0u;
+                                if (!ev->quant) loop_has_unquant = 1u;
+                                loop_holdoff_ticks = 225u;
                                 ev->active_src = 1u;
                                 ev->active_key = (uint8_t)k;
                             }
@@ -3928,6 +4308,7 @@ static void input(uint32_t now)
                         plat_unlock(f);
                     }
                     ui.held_chord_cnt[k] = (uint8_t)cnt;
+                    if (cnt > 0u) panel_held_mask |= (1u << k);
                     for (i = 0; i < cnt; i++) {
                         uint8_t nn = (uint8_t)clamp((int32_t)q + ivs[i], 12, 119);
                         ui.held_notes[k][i] = nn;
@@ -3950,6 +4331,9 @@ static void input(uint32_t now)
                 arp_held[k] = 0u;
                 prog_panel_held[k] = 0u;
                 prog_recount_held();
+                if (prog_active && set.prog_style > 0u && set.prog_mode == 0u && prog_trig_key_cnt == 0u) {
+                    prog_release_notes();
+                }
                 if (!set.arp_latch) arp_order_remove((uint16_t)(0x0100u | k));
                 for (i = 0; i < ui.held_chord_cnt[k]; i++) {
                     uint8_t nn = ui.held_notes[k][i];
@@ -3957,6 +4341,7 @@ static void input(uint32_t now)
                     send_midi_note_off(nn);
                 }
                 ui.held_chord_cnt[k] = 0u;
+                panel_held_mask &= ~(1u << k);
             } else {
                 uint32_t bpm_v = (uint32_t)(set.bpm < 1u ? 1u : (set.bpm > 380u ? 380u : set.bpm));
                 uint32_t base_step_us = (uint32_t)(15000000ULL / (uint64_t)bpm_v);
@@ -3991,6 +4376,7 @@ static void input(uint32_t now)
                     send_midi_note_off(nn);
                 }
                 ui.held_chord_cnt[k] = 0u;
+                panel_held_mask &= ~(1u << k);
             }
         }
 #ifdef APP_TOUCH
@@ -4024,6 +4410,7 @@ static void input(uint32_t now)
         }
     }
 
+    reconcile_released_keys(keys);
     ui.prev_btn = b;
     ui.prev_keys = keys;
 }
@@ -5313,7 +5700,8 @@ static void draw_center_stage(uint32_t now, float rms)
                 const char *mtxt = "AUTO OVR";
                 uint16_t mcol = COL_GREEN;
                 if (!prog_active || set.prog_style == 0u) {
-                    mtxt = "HOLD ARP:ON"; mcol = COL_MUTED;
+                    mtxt = arp_active ? "ARP: NO PROG" : "HOLD ARP:ON";
+                    mcol = arp_active ? COL_AMBER : COL_MUTED;
                 } else if (set.prog_mode == 1u && prog_trig_key_cnt > 0u) {
                     mtxt = "LIVE OVR!"; mcol = COL_ORANGE;
                 } else if (set.prog_mode == 0u) {
@@ -5334,12 +5722,13 @@ static void draw_center_stage(uint32_t now, float rms)
                 cv_text(15, 127, &FONT_XS, "16 EDM/TRANCE SETS", COL_MUTED);
             } else {
                 const felucca_font_t *cf = (bar.is_min || text_w(&FONT_B, bar.chord_name) > 80) ? &FONT_S : &FONT_B;
-                const char *art_s = ART_NAMES[bar.art % 6u];
+                uint8_t gated = (sf_gate_shape(&set.patch) > 0u && sf_gate_depth(&set.patch) >= 20u && !bar.is_min) ? 1u : 0u;
+                const char *art_s = gated ? "GATED" : ART_NAMES[bar.art % 6u];
                 char notes_s[24];
                 int32_t ni;
                 cv_text(15, bar.is_min ? 109 : 107, cf, bar.chord_name, bar.is_min ? COL_LABEL : COL_TEXT_HI);
                 cv_text(132 - text_w(&FONT_XS, bar.roman), 106, &FONT_XS, bar.roman, sec_col);
-                cv_text(132 - text_w(&FONT_T, art_s), 119, &FONT_T, art_s, COL_LABEL);
+                cv_text(132 - text_w(&FONT_T, art_s), 119, &FONT_T, art_s, gated ? COL_CYAN : COL_LABEL);
                 notes_s[0] = 0;
                 for (ni = 0; ni < (int32_t)bar.note_cnt && ni < 4; ni++) {
                     uint8_t mn = bar.notes[ni];
@@ -5930,36 +6319,42 @@ static void draw_center_stage(uint32_t now, float rms)
             }
         }
     } else if (p == PAGE_HOME && sub == 2u) {
-        /* HOME 3/3: GLOBAL MIXER & KICK SIDECHAIN DUCKING METER */
+        /* HOME 3/3: MINI MIXER (SYNTH / ARP / DRUMS) & KICK DUCKING METER */
         char mb[24], nb[8];
         int32_t sw = (130 * (int32_t)set.synth_vol) / 100;
+        int32_t aw = (130 * (int32_t)set.arp_vol) / 100;
         int32_t dw = (130 * (int32_t)set.drum_vol) / 100;
-        int32_t dkw = (130 * (int32_t)vis.duck_pct) / 100;
-        cv_text(12, 91, &FONT_XS, "SYNTH", COL_CYAN);
-        cv_rect(64, 92, 130, 10, COL_CELL);
-        if (sw > 0) cv_rect(64, 92, sw, 10, COL_CYAN);
+        int32_t dkw = (130 * (int32_t)(vis.duck_pct > 2u ? vis.duck_pct : (uint8_t)((set.duck_amt * 25u) / 100u))) / 100;
+        cv_text(12, 88, &FONT_XS, "SYNTH", COL_CYAN);
+        cv_rect(64, 89, 130, 9, COL_CELL);
+        if (sw > 0) cv_rect(64, 89, sw, 9, COL_CYAN);
         int_text(set.synth_vol, nb); text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%");
-        cv_text(200, 91, &FONT_XS, mb, COL_TEXT_HI);
+        cv_text(200, 88, &FONT_XS, mb, COL_TEXT_HI);
 
-        cv_text(12, 110, &FONT_XS, "DRUMS", COL_GREEN);
-        cv_rect(64, 111, 130, 10, COL_CELL);
-        if (dw > 0) cv_rect(64, 111, dw, 10, COL_GREEN);
+        cv_text(12, 106, &FONT_XS, "ARP", COL_PURPLE);
+        cv_rect(64, 107, 130, 9, COL_CELL);
+        if (aw > 0) cv_rect(64, 107, aw, 9, COL_PURPLE);
+        int_text(set.arp_vol, nb); text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%");
+        cv_text(200, 106, &FONT_XS, mb, COL_TEXT_HI);
+
+        cv_text(12, 124, &FONT_XS, "DRUMS", COL_GREEN);
+        cv_rect(64, 125, 130, 9, COL_CELL);
+        if (dw > 0) cv_rect(64, 125, dw, 9, COL_GREEN);
         int_text(set.drum_vol, nb); text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%");
-        cv_text(200, 110, &FONT_XS, mb, COL_TEXT_HI);
+        cv_text(200, 124, &FONT_XS, mb, COL_TEXT_HI);
 
-        text_copy(mb, "DUCK(", sizeof(mb));
-        text_cat(mb, DRUM_NAMES[set.duck_src % SF_DRUM_VOICES]);
-        text_cat(mb, ")");
-        cv_text(12, 129, &FONT_XS, mb, COL_AMBER);
-        cv_rect(64, 130, 130, 10, COL_CELL);
-        if (dkw > 0) cv_rect(64, 130, dkw, 10, COL_AMBER);
-        cv_text(200, 129, &FONT_XS, vis.duck_pct > 2u ? "-" : "0%", COL_AMBER);
+        cv_text(12, 142, &FONT_XS, "DUCK", COL_AMBER);
+        cv_rect(64, 143, 130, 9, COL_CELL);
+        if (dkw > 0) cv_rect(64, 143, dkw, 9, vis.duck_pct > 2u ? COL_RED : COL_AMBER);
         if (vis.duck_pct > 2u) {
             int_text((int32_t)vis.duck_pct, nb);
             text_copy(mb, "-", sizeof(mb)); text_cat(mb, nb); text_cat(mb, "%");
-            cv_text(200, 129, &FONT_XS, mb, COL_AMBER);
+            cv_text(200, 142, &FONT_XS, mb, COL_RED_TXT);
+        } else {
+            int_text(set.duck_amt, nb);
+            text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%");
+            cv_text(200, 142, &FONT_XS, mb, COL_AMBER);
         }
-        cv_text(12, 148, &FONT_XS, "GLOBAL LEVELS AUTO-SAVED", COL_MUTED);
     } else if (p == PAGE_HOME && sub == 1u) {
         /* HOME 2/3: AUTO-SAVED PER-PATCH GAIN + TILT EQ / M/S WIDTH / PUNCH */
         char mb[24], nb[8];
@@ -6334,6 +6729,7 @@ void app_ui_init(void)
     uint8_t rp_idx, jb, jp;
     const sf_preset_t *jpatch;
     mem_zero(&ui, (uint32_t)sizeof(ui));
+    panel_held_mask = 0u;
     ui.boot_act = (uint8_t)((now + xorshift32()) % 6u);
     ui.boot_jingle = (uint8_t)((now + (xorshift32() >> 3)) % 6u);
     ui.boot_weather = (uint8_t)((now ^ (xorshift32() >> 7)) % 4u);
@@ -6412,7 +6808,7 @@ int app_expect(const char *what, int *got)
         {"turns5", 10}, {"bpm", 11}, {"sub", 12}, {"drum_vol", 13}, {"drum_lvl0", 14},
         {"rec_quant", 15}, {"loop_cnt", 16}, {"palette", 17}, {"drum_loop_bars", 18},
         {"synth_vol", 19}, {"duck_amt", 20}, {"midi_synth_ch", 21}, {"midi_drum_ch", 22},
-        {"voice_mode", 23}, {"at_dest", 24}
+        {"voice_mode", 23}, {"at_dest", 24}, {"arp_vol", 25}
     };
     for (i = 0; i < sizeof(MAP) / sizeof(MAP[0]); i++) {
         const char *a = what, *b = MAP[i].k;
@@ -6444,6 +6840,7 @@ int app_expect(const char *what, int *got)
             case 22: *got = (int)set.midi_drum_ch; return 1;
             case 23: *got = (int)set.voice_mode; return 1;
             case 24: *got = (int)set.at_dest; return 1;
+            case 25: *got = (int)set.arp_vol; return 1;
             }
         }
     }
