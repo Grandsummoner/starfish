@@ -49,9 +49,11 @@ typedef struct {
     uint16_t seq_length;       /* 1..256 */
     uint8_t drum_kit;          /* 0..9 */
     uint8_t synth_vol;         /* 0..100 */
+    uint8_t prog_vol;          /* 0..100 */
     uint8_t arp_vol;           /* 0..100 */
     int8_t patch_gain_db;      /* -12..+12 dB per-preset gain trim */
     uint8_t drum_vol;          /* 0..100 */
+    uint8_t mute_flags;        /* bit0=synth, bit1=arp, bit2=prog, bit3=drums */
     uint8_t duck_amt;          /* 0..100 */
     uint8_t duck_src;          /* 0..7 drum voice index (0 = BD kick) */
     uint8_t audio_out_mode;    /* 0=AUTO 0dB, 1=LINE -6dB, 2=BOOST +3dB */
@@ -107,6 +109,7 @@ void sf_dsp_panic(void);
 void sf_dsp_set_cfg(sf_engine_cfg_t *cfg);
 void sf_dsp_note_on(uint8_t note, uint8_t vel);
 void sf_dsp_arp_note_on(uint8_t note, uint8_t vel);
+void sf_dsp_prog_note_on(uint8_t note, uint8_t vel);
 void sf_dsp_note_off(uint8_t note);
 void sf_dsp_all_notes_off(void);
 void sf_dsp_aftertouch(uint8_t note, uint8_t prs);

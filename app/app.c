@@ -3,14 +3,15 @@
 #include "dsp.h"
 #include "presets_rom.h"
 
-#define SET_MAGIC      0x53545337u
+#define SET_MAGIC      0x53545339u
 #define BANKX_MAGIC    0x53545832u
 #define SYNTH_LOOP_MAX 256u
 #define BOOT_SPLASH_MS 3400u
 
 enum {
     PAGE_HOME = 0, PAGE_FX, PAGE_SEL, PAGE_ENV, PAGE_LFO, PAGE_EDIT,
-    PAGE_GLO, PAGE_ARP, PAGE_SEQ, PAGE_SAVE, PAGE_RAND_ASK, PAGE_BLE, PAGE_RESET
+    PAGE_GLO, PAGE_ARP, PAGE_SEQ, PAGE_SAVE, PAGE_RAND_ASK, PAGE_BLE, PAGE_RESET,
+    PAGE_REC
 };
 
 enum {
@@ -62,7 +63,7 @@ typedef struct {
     uint8_t arp_vol;                    /* 0..100 */
     uint8_t drum_vol;                   /* 0..100 */
     uint8_t duck_amt;                   /* 0..100 */
-    uint8_t duck_src;                   /* reserved (0 = BD kick) */
+    uint8_t prog_vol;                   /* 0..100 */
     uint8_t drum_bus;                   /* 0..5 */
     uint8_t drum_preset;                /* 0..11=presets, 12=CLEAR/CUSTOM */
     uint8_t midi_synth_ch;              /* 0=OMNI, 1..16 */
@@ -94,6 +95,10 @@ typedef struct {
     uint8_t euclid_rot[SF_DRUM_VOICES];
     uint8_t rec_quant;                  /* 1=quantized 16th grid (default), 0=unquantized */
     uint8_t drum_loop_bars;             /* 0=1 BAR (16), 1=2 BAR (32), 2=3 BAR (48), 3=4 BAR (64), 4=SYNC */
+    uint8_t drum_bar_lock;              /* 0=FOLLOW (auto-scroll active bar), 1=PINNED (lock to VIEW BAR) */
+    uint8_t drum_auto_fill;             /* 0=OFF, 1=LAST BAR, 2=EVERY 4B, 3=EVERY 8B */
+    uint8_t rec_count_in;               /* 0=AUTO, 1=1 BAR, 2=OFF */
+    uint8_t metro_mode;                 /* 0=OFF, 1=REC, 2=ON */
     uint8_t prog_style;                 /* 0=OFF, 1..16=EDM/Trance styles */
     uint8_t prog_bars;                  /* 4..16 */
     uint8_t prog_voicing;               /* 0=CLOSE, 1=OPEN 5TH, 2=VOICE LD, 3=OCT BASS */
@@ -196,11 +201,14 @@ static volatile uint32_t prog_free_rem_us;
 static volatile uint8_t prog_trig_key_cnt;
 static uint8_t prog_panel_held[NKEYS];
 static uint32_t prog_midi_mask[4];
+static uint8_t live_mutes;
 
 static uint8_t seq_fill_mask;
 static uint32_t seq_fill_tick_us;
 static uint8_t seq_fill_sub;
 static uint8_t seq_perf_used;
+static uint8_t auto_fill_step15;
+static uint32_t auto_fill_tick_us;
 
 typedef struct {
     uint8_t valid;
@@ -214,6 +222,7 @@ typedef struct {
     uint8_t voice_mode;
     uint8_t at_dest;
     uint8_t synth_vol;
+    uint8_t prog_vol;
     uint8_t arp_vol;
     uint8_t drum_vol;
     uint8_t duck_amt;
@@ -251,7 +260,7 @@ static uint8_t target_bankx_slot;
 static volatile uint8_t backup_hold;
 static uint32_t rand_seed = 0x9E3779B9u;
 
-static const uint8_t PAGE_SUBS[13] = {3u, 3u, 2u, 2u, 3u, 3u, 4u, 3u, 3u, 1u, 1u, 1u, 1u};
+static const uint8_t PAGE_SUBS[14] = {3u, 3u, 2u, 2u, 3u, 3u, 4u, 3u, 4u, 1u, 1u, 1u, 1u, 1u};
 static const char *const BANK_CHAR = "ABCDEFGHIX";
 static const char *const BANK_SUBS[10] = {
     "PADS & ATMOS", "LEADS & MONO", "BASS & ACID", "PLUCKS & BELL",
@@ -271,7 +280,8 @@ static const char *const CAT_NAMES[10] = {
     "LEAD", "BASS", "PAD", "PLUCK", "SYNC", "KEYS", "WOBBLE", "FX", "CHORD", "ATMOS"
 };
 static const char *const LFO_NAMES[SF_NLFO_DEST] = {
-    "FLT1 CUTOFF", "FLT2 CUTOFF", "RESONANCE", "PITCH", "PANNING", "SPREAD", "AMP LEVEL", "CHORUS", "PHASER", "DELAY", "REVERB"
+    "FLT1 CUTOFF", "FLT2 CUTOFF", "RESONANCE", "PITCH", "PANNING", "SPREAD", "AMP LEVEL",
+    "CHORUS", "PHASER", "DELAY", "REVERB", "PW / WT", "OSC2 DETUNE", "FM AMT", "RING MOD", "DRIVE"
 };
 static const char *const LFO_SHAPES[4] = {"SINE", "TRIANGLE", "SAWTOOTH", "SQUARE"};
 static const char *const THEME_NAMES[8] = {
@@ -283,6 +293,9 @@ static const char *const THEME_SHORT[8] = {
 static const char *const VOICE_MODE_NAMES[3] = {"POLY", "MONO", "LEGATO"};
 static const char *const AT_DEST_NAMES[6] = {"CUTOFF", "VIBRATO", "RESO", "DRIVE", "AMP", "OFF"};
 static const char *const DRUM_LOOP_NAMES[5] = {"1 BAR (16)", "2 BAR (32)", "3 BAR (48)", "4 BAR (64)", "SYNC SEQ"};
+static const char *const AUTO_FILL_NAMES[4] = {"OFF", "LAST BAR", "EVERY 4B", "EVERY 8B"};
+static const char *const COUNT_IN_NAMES[3] = {"AUTO", "1 BAR", "OFF"};
+static const char *const METRO_NAMES[3] = {"OFF", "REC", "ON"};
 static const char *const DRUM_PAT_NAMES[13] = {
     "TECHNO", "HOUSE", "ELECTRO", "BREAK", "ACID", "TRAP",
     "DNB", "DUBSTEP", "SYNTHWAV", "AFROBEAT", "MINIMAL", "GARAGE", "CUSTOM"
@@ -688,9 +701,11 @@ static void sync_engine_cfg(void)
     eng.seq_length = set.seq_length;
     eng.drum_kit = set.drum_kit;
     eng.synth_vol = set.synth_vol;
+    eng.prog_vol = set.prog_vol;
     eng.arp_vol = set.arp_vol;
     eng.patch_gain_db = cur_patch_gain_db;
     eng.drum_vol = set.drum_vol;
+    eng.mute_flags = live_mutes;
     eng.duck_amt = set.duck_amt;
     eng.duck_src = 0u;
     eng.audio_out_mode = set.audio_out_mode;
@@ -1027,7 +1042,8 @@ static void settings_defaults(void)
     set.arp_vol = 100u;
     set.drum_vol = 92u;
     set.duck_amt = 35u;
-    set.duck_src = 0u;
+    set.prog_vol = 100u;
+    live_mutes = 0u;
     set.drum_bus = 0u;
     set.midi_synth_ch = 1u;
     set.midi_drum_ch = 10u;
@@ -1046,6 +1062,10 @@ static void settings_defaults(void)
     set.rand_style = SF_RAND_ALL;
     set.rec_quant = 1u;
     set.drum_loop_bars = 0u; /* Default 1 BAR (16) so 16-step drums repeat cleanly under 2-4 bar synth loops */
+    set.drum_bar_lock = 0u;
+    set.drum_auto_fill = 0u;
+    set.rec_count_in = 0u;
+    set.metro_mode = 0u;
     set.prog_style = 0u;
     set.prog_bars = 8u;
     set.prog_voicing = 2u;
@@ -1091,7 +1111,8 @@ static void load_all_from_store(int allow_ble_start)
         if (set.arp_vol > 100u) set.arp_vol = 100u;
         if (set.drum_vol > 100u) set.drum_vol = 92u;
         if (set.duck_amt > 100u) set.duck_amt = 35u;
-        set.duck_src = 0u;
+        if (set.prog_vol > 100u) set.prog_vol = 100u;
+        live_mutes = 0u;
         if (set.drum_bus >= SF_NBUS) set.drum_bus = 0u;
         if (set.midi_synth_ch > 16u) set.midi_synth_ch = 1u;
         if (set.midi_drum_ch > 16u) set.midi_drum_ch = 10u;
@@ -1111,6 +1132,10 @@ static void load_all_from_store(int allow_ble_start)
         if (set.rand_style >= SF_NRAND_STYLE) set.rand_style = 0u;
         if (set.drum_preset > 12u) set.drum_preset = 12u;
         if (set.drum_loop_bars > 4u) set.drum_loop_bars = 0u;
+        if (set.drum_bar_lock > 1u) set.drum_bar_lock = 0u;
+        if (set.drum_auto_fill > 3u) set.drum_auto_fill = 0u;
+        if (set.rec_count_in > 2u) set.rec_count_in = 0u;
+        if (set.metro_mode > 2u) set.metro_mode = 0u;
         if (set.prog_style > 16u) set.prog_style = 0u;
         if (set.prog_bars < 4u || set.prog_bars > 16u) set.prog_bars = 8u;
         if (set.prog_voicing > 3u) set.prog_voicing = 2u;
@@ -1692,7 +1717,7 @@ static void prog_apply_pad_notes(const uint8_t *notes, uint8_t cnt, uint8_t vel,
         send_midi_note_off(to_off[i]);
     }
     for (i = 0u; i < to_on_cnt; i++) {
-        sf_dsp_note_on(to_on[i], vel);
+        sf_dsp_prog_note_on(to_on[i], vel);
         send_midi_note_on(to_on[i], vel);
     }
 }
@@ -1793,7 +1818,7 @@ static void prog_trigger_step(uint32_t bar_idx, uint32_t step_in_bar, uint32_t s
         prog_free_rem_us = (uint32_t)gate_steps * step_us;
         plat_unlock(f);
         for (i = 0u; i < trig_cnt; i++) {
-            sf_dsp_note_on(trig_notes[i], vel);
+            sf_dsp_prog_note_on(trig_notes[i], vel);
             send_midi_note_on(trig_notes[i], vel);
         }
         return;
@@ -1809,7 +1834,7 @@ static void prog_trigger_step(uint32_t bar_idx, uint32_t step_in_bar, uint32_t s
         plat_unlock(f);
     }
     for (i = 0u; i < trig_cnt; i++) {
-        sf_dsp_note_on(trig_notes[i], vel);
+        sf_dsp_prog_note_on(trig_notes[i], vel);
         send_midi_note_on(trig_notes[i], vel);
     }
 }
@@ -2157,7 +2182,10 @@ void app_tick(void)
                 loop_cycle_us = 0u;
                 seq_playing = 1u;
                 eng.seq_playing = 1u;
+                auto_fill_step15 = 0u;
+                auto_fill_tick_us = 0u;
                 sf_dsp_gate_sync(0u);
+                if (set.metro_mode >= 1u) sf_dsp_click(1u);
                 {
                     uint32_t d;
                     for (d = 0; d < SF_DRUM_VOICES; d++) {
@@ -2220,6 +2248,9 @@ void app_tick(void)
             seq_total_steps++;
 
             if ((cur_tstep & 1u) == 0u) sf_dsp_gate_sync(cur_tstep);
+            if ((cur_tstep & 3u) == 0u && (set.metro_mode == 2u || (set.metro_mode == 1u && rec_armed))) {
+                sf_dsp_click(((cur_tstep & 15u) == 0u) ? 1u : 0u);
+            }
 
             if (prog_held_cnt > 0u) {
                 if (prog_held_rem_steps > 1u) prog_held_rem_steps--;
@@ -2229,6 +2260,7 @@ void app_tick(void)
             if (seq_fill_mask) {
                 uint32_t fphase = (uint32_t)(seq_fill_sub & 15u);
                 uint8_t rvel = (uint8_t)(76u + (fphase * 48u) / 15u);
+                auto_fill_step15 = 0u;
                 for (d = 0; d < SF_DRUM_VOICES; d++) {
                     if ((seq_fill_mask >> d) & 1u) {
                         if (d > 0u || (fphase & 1u) == 0u) sf_dsp_trigger_drum((uint8_t)d, rvel);
@@ -2240,11 +2272,49 @@ void app_tick(void)
                 seq_fill_sub++;
                 seq_fill_tick_us = 0u;
             } else {
+                uint8_t af_active = 0u;
+                uint32_t d_bar_step = dstep & 15u;
+                if (set.drum_auto_fill > 0u && d_bar_step >= 12u) {
+                    uint32_t eff_bars = (dlen + 15u) / 16u;
+                    if (eff_bars < 1u) eff_bars = 1u;
+                    if (set.drum_auto_fill == 1u) {
+                        af_active = (eff_bars >= 2u) ? (((dstep / 16u) == (eff_bars - 1u)) ? 1u : 0u)
+                                                     : ((((cur_tstep >> 4) & 3u) == 3u) ? 1u : 0u);
+                    } else if (set.drum_auto_fill == 2u) {
+                        af_active = (((cur_tstep >> 4) & 3u) == 3u) ? 1u : 0u;
+                    } else {
+                        af_active = (((cur_tstep >> 4) & 7u) == 7u) ? 1u : 0u;
+                    }
+                }
                 for (d = 0; d < SF_DRUM_VOICES; d++) {
                     if ((set.drum_mute >> d) & 1u) continue;
+                    if (af_active) {
+                        if (d == 0u && d_bar_step >= 14u) continue;
+                        if (d_bar_step == 15u && (d == 1u || d == 2u || d == 3u || d == 5u)) continue;
+                    }
                     uint8_t hit = set.seq_pat[d][dstep];
                     if (hit) sf_dsp_trigger_drum((uint8_t)d, hit > 1u ? 124u : 100u);
                 }
+                if (af_active) {
+                    if (d_bar_step == 12u) {
+                        if (!((set.drum_mute >> 1u) & 1u)) sf_dsp_trigger_drum(1u, 84u);
+                        if (!((set.drum_mute >> 5u) & 1u)) sf_dsp_trigger_drum(5u, 78u);
+                    } else if (d_bar_step == 13u) {
+                        if (!((set.drum_mute >> 5u) & 1u)) sf_dsp_trigger_drum(5u, 90u);
+                        if (!((set.drum_mute >> 2u) & 1u)) sf_dsp_trigger_drum(2u, 72u);
+                    } else if (d_bar_step == 14u) {
+                        if (!((set.drum_mute >> 1u) & 1u)) sf_dsp_trigger_drum(1u, 104u);
+                        if (!((set.drum_mute >> 5u) & 1u)) sf_dsp_trigger_drum(5u, 98u);
+                    } else {
+                        if (!((set.drum_mute >> 1u) & 1u)) sf_dsp_trigger_drum(1u, 120u);
+                        if (!((set.drum_mute >> 5u) & 1u)) sf_dsp_trigger_drum(5u, 114u);
+                        if (!((set.drum_mute >> 3u) & 1u)) sf_dsp_trigger_drum(3u, 88u);
+                    }
+                    auto_fill_step15 = (d_bar_step == 15u) ? 1u : 0u;
+                } else {
+                    auto_fill_step15 = 0u;
+                }
+                auto_fill_tick_us = 0u;
                 seq_fill_tick_us = 0u;
             }
 
@@ -2275,6 +2345,14 @@ void app_tick(void)
                 for (d = 1u; d < SF_DRUM_VOICES; d++) {
                     if ((seq_fill_mask >> d) & 1u) sf_dsp_trigger_drum((uint8_t)d, rvel);
                 }
+            }
+        } else if (auto_fill_step15) {
+            /* Mid-step 1/32 turnaround ratchet on step 15 when AUTO FILL triggers */
+            auto_fill_tick_us += 1000u;
+            uint32_t half_us = base_step_us >> 1;
+            if (half_us >= 15000u && auto_fill_tick_us >= half_us && (auto_fill_tick_us - 1000u) < half_us) {
+                if (!((set.drum_mute >> 1u) & 1u)) sf_dsp_trigger_drum(1u, 86u);
+                if (!((set.drum_mute >> 5u) & 1u)) sf_dsp_trigger_drum(5u, 80u);
             }
         }
     } else if (seq_fill_mask) {
@@ -2552,7 +2630,9 @@ void app_tick(void)
 
 static struct {
     uint8_t page;
-    uint8_t sub[13];
+    uint8_t sub[14];
+    uint8_t prev_rec_page;
+    uint8_t prev_rec_sub;
     uint8_t sel_drum;
     uint8_t sel_step;
     uint8_t mute_held;
@@ -2783,6 +2863,7 @@ static void mem_arm_toggle(uint32_t now)
         mem_snap.voice_mode = set.voice_mode;
         mem_snap.at_dest = set.at_dest;
         mem_snap.synth_vol = set.synth_vol;
+        mem_snap.prog_vol = set.prog_vol;
         mem_snap.arp_vol = set.arp_vol;
         mem_snap.drum_vol = set.drum_vol;
         mem_snap.duck_amt = set.duck_amt;
@@ -2830,6 +2911,7 @@ static void mem_recall(uint32_t now)
     set.voice_mode = mem_snap.voice_mode;
     set.at_dest = mem_snap.at_dest;
     set.synth_vol = mem_snap.synth_vol;
+    set.prog_vol = mem_snap.prog_vol;
     set.arp_vol = mem_snap.arp_vol;
     set.drum_vol = mem_snap.drum_vol;
     set.duck_amt = mem_snap.duck_amt;
@@ -3107,12 +3189,12 @@ static void knob_label_val(uint8_t k, char lbl[16], char val[16], int32_t *pct)
         } else if (sub == 1u) {
             if (k == 0u) { text_copy(lbl, "RATE", 16u); fmt_dec1(1u + ((uint32_t)p->lfo2_rate * 199u) / 127u, "Hz", val); *pct = ((int32_t)p->lfo2_rate * 100) / 127; }
             else if (k == 1u) { uint8_t l2d = sf_lfo2_depth(p); text_copy(lbl, "DEPTH", 16u); int_text(l2d, val); text_cat(val, "%"); *pct = l2d; }
-            else if (k == 2u) { uint8_t d = sf_lfo2_dest(p); text_copy(lbl, "DESTINATION", 16u); text_copy(val, LFO_NAMES[d % SF_NLFO_DEST], 16u); *pct = ((int32_t)(d % SF_NLFO_DEST) * 100) / 10; }
+            else if (k == 2u) { uint8_t d = sf_lfo2_dest(p); text_copy(lbl, "DESTINATION", 16u); text_copy(val, LFO_NAMES[d % SF_NLFO_DEST], 16u); *pct = ((int32_t)(d % SF_NLFO_DEST) * 100) / (int32_t)(SF_NLFO_DEST - 1u); }
             else { uint8_t s = sf_lfo2_shape(p); text_copy(lbl, "SHAPE", 16u); text_copy(val, LFO_SHAPES[s], 16u); *pct = (int32_t)s * 33; }
         } else {
             if (k == 0u) { text_copy(lbl, "RATE", 16u); fmt_dec1(1u + ((uint32_t)p->lfo1_rate * 199u) / 127u, "Hz", val); *pct = ((int32_t)p->lfo1_rate * 100) / 127; }
             else if (k == 1u) { uint8_t l1d = sf_lfo1_depth(p); text_copy(lbl, "DEPTH", 16u); int_text(l1d, val); text_cat(val, "%"); *pct = l1d; }
-            else if (k == 2u) { uint8_t d = sf_lfo1_dest(p); text_copy(lbl, "DESTINATION", 16u); text_copy(val, LFO_NAMES[d % SF_NLFO_DEST], 16u); *pct = ((int32_t)(d % SF_NLFO_DEST) * 100) / 10; }
+            else if (k == 2u) { uint8_t d = sf_lfo1_dest(p); text_copy(lbl, "DESTINATION", 16u); text_copy(val, LFO_NAMES[d % SF_NLFO_DEST], 16u); *pct = ((int32_t)(d % SF_NLFO_DEST) * 100) / (int32_t)(SF_NLFO_DEST - 1u); }
             else { uint8_t s = sf_lfo1_shape(p); text_copy(lbl, "SHAPE", 16u); text_copy(val, LFO_SHAPES[s], 16u); *pct = (int32_t)s * 33; }
         }
     } else if (ui.page == PAGE_EDIT) {
@@ -3172,17 +3254,30 @@ static void knob_label_val(uint8_t k, char lbl[16], char val[16], int32_t *pct)
             else if (k == 2u) { text_copy(lbl, "SWING", 16u); int_text(set.swing, val); text_cat(val, "%"); *pct = ((int32_t)set.swing - 50) * 4; }
             else { uint8_t dp = set.drum_preset % 13u; text_copy(lbl, "PATTERN", 16u); text_copy(val, DRUM_PAT_NAMES[dp], 16u); *pct = dp < 12u ? ((int32_t)dp * 100) / 11 : 0; }
         } else if (sub == 2u) {
-            uint8_t bars = (uint8_t)((set.seq_length + 15u) / 16u);
+            uint8_t af = set.drum_auto_fill & 3u;
             if (k == 0u) { uint8_t bar = ui.sel_step / 16u + 1u; uint8_t maxb = (uint8_t)((dlen + 15u) / 16u); text_copy(lbl, "VIEW BAR", 16u); text_copy(val, "BAR ", 16u); int_text(bar, val + 4); *pct = maxb > 1u ? ((int32_t)bar - 1) * 100 / ((int32_t)maxb - 1) : 0; }
             else if (k == 1u) { text_copy(lbl, "DRM LOOP", 16u); text_copy(val, DRUM_LOOP_NAMES[set.drum_loop_bars % 5u], 16u); *pct = (int32_t)(set.drum_loop_bars % 5u) * 25; }
-            else if (k == 2u) { text_copy(lbl, "REC BARS", 16u); int_text(bars, val); text_cat(val, " BAR"); *pct = bars > 1u ? ((int32_t)bars - 1) * 100 / 15 : 0; }
-            else { text_copy(lbl, "REC SYNC", 16u); text_copy(val, set.rec_quant ? "QUANT" : "FREE", 16u); *pct = set.rec_quant ? 100 : 0; }
+            else if (k == 2u) { text_copy(lbl, "BAR VIEW", 16u); text_copy(val, set.drum_bar_lock ? "PINNED" : "FOLLOW", 16u); *pct = set.drum_bar_lock ? 100 : 0; }
+            else { text_copy(lbl, "AUTO FILL", 16u); text_copy(val, AUTO_FILL_NAMES[af], 16u); *pct = (int32_t)af * 33; }
+        } else if (sub == 3u) {
+            if (k == 0u) { text_copy(lbl, "KICK DUCK", 16u); int_text(set.duck_amt, val); text_cat(val, "%"); *pct = set.duck_amt; }
+            else if (k == 1u) { uint8_t bi = set.drum_bus % SF_NBUS; text_copy(lbl, "DRM BUS", 16u); text_copy(val, BUS_NAMES[bi], 16u); *pct = ((int32_t)bi * 100) / (int32_t)(SF_NBUS - 1u); }
+            else if (k == 2u) { text_copy(lbl, "DRM LVL", 16u); int_text(set.drum_vol, val); text_cat(val, "%"); *pct = set.drum_vol; }
+            else { text_copy(lbl, "SWING", 16u); int_text(set.swing, val); text_cat(val, "%"); *pct = ((int32_t)set.swing - 50) * 4; }
         } else {
             if (k == 0u) { text_copy(lbl, "TUNE", 16u); int8_t tn = set.drum_tune[tr]; if (tn >= 0) text_copy(val, "+", 16u); int_text(tn, val + (tn >= 0 ? 1 : 0)); text_cat(val, "st"); *pct = ((int32_t)tn + 12) * 100 / 24; }
             else if (k == 1u) { text_copy(lbl, "DECAY", 16u); int_text(set.drum_decay[tr], val); text_cat(val, "%"); *pct = ((int32_t)set.drum_decay[tr] - 25) * 100 / 175; }
             else if (k == 2u) { text_copy(lbl, "TONE", 16u); int_text(set.drum_tone[tr], val); text_cat(val, "%"); *pct = set.drum_tone[tr]; }
             else { text_copy(lbl, "LEVEL", 16u); int_text(set.drum_level[tr], val); text_cat(val, "%"); *pct = set.drum_level[tr]; }
         }
+    } else if (ui.page == PAGE_REC) {
+        uint8_t bars = (uint8_t)((set.seq_length + 15u) / 16u);
+        uint8_t ci = set.rec_count_in % 3u;
+        uint8_t mm = set.metro_mode % 3u;
+        if (k == 0u) { text_copy(lbl, "REC BARS", 16u); int_text(bars, val); text_cat(val, " BAR"); *pct = bars > 1u ? ((int32_t)bars - 1) * 100 / 15 : 0; }
+        else if (k == 1u) { text_copy(lbl, "REC SYNC", 16u); text_copy(val, set.rec_quant ? "QUANT" : "FREE", 16u); *pct = set.rec_quant ? 100 : 0; }
+        else if (k == 2u) { text_copy(lbl, "COUNT-IN", 16u); text_copy(val, COUNT_IN_NAMES[ci], 16u); *pct = (int32_t)ci * 50; }
+        else { text_copy(lbl, "METRO", 16u); text_copy(val, METRO_NAMES[mm], 16u); *pct = (int32_t)mm * 50; }
     } else if (ui.page == PAGE_GLO) {
         if (sub == 3u) {
             if (k == 0u) { text_copy(lbl, "SYNTH CH", 16u); if (set.midi_synth_ch == 0u) text_copy(val, "OMNI", 16u); else int_text(set.midi_synth_ch, val); *pct = ((int32_t)set.midi_synth_ch * 100) / 16; }
@@ -3207,7 +3302,7 @@ static void knob_label_val(uint8_t k, char lbl[16], char val[16], int32_t *pct)
         }
     } else if (ui.page == PAGE_HOME && sub == 2u) {
         if (k == 0u) { text_copy(lbl, "SYNTH LVL", 16u); int_text(set.synth_vol, val); text_cat(val, "%"); *pct = set.synth_vol; }
-        else if (k == 1u) { text_copy(lbl, "KICK DUCK", 16u); int_text(set.duck_amt, val); text_cat(val, "%"); *pct = set.duck_amt; }
+        else if (k == 1u) { text_copy(lbl, "PROG LVL", 16u); int_text(set.prog_vol, val); text_cat(val, "%"); *pct = set.prog_vol; }
         else if (k == 2u) { text_copy(lbl, "ARP LVL", 16u); int_text(set.arp_vol, val); text_cat(val, "%"); *pct = set.arp_vol; }
         else { text_copy(lbl, "DRM LVL", 16u); int_text(set.drum_vol, val); text_cat(val, "%"); *pct = set.drum_vol; }
     } else if (ui.page == PAGE_HOME && sub == 1u) {
@@ -3271,17 +3366,35 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
     }
 
     if ((plat_buttons() >> B_REC) & 1u) {
-        uint32_t old_eff = eff_drum_loop_len(set.seq_length);
-        uint8_t b = (uint8_t)clamp(((int32_t)set.seq_length + 15) / 16 + (d > 0 ? 1 : -1), 1, 16);
         ui.rec_hold_start = 0u;
         ui.rec_did_long = 1u;
-        set.seq_length = (uint16_t)(b * 16u);
-        if (set.drum_loop_bars >= 4u) expand_drum_bars(old_eff, eff_drum_loop_len(set.seq_length));
+        if (k == 0u) {
+            uint32_t old_eff = eff_drum_loop_len(set.seq_length);
+            uint8_t b = (uint8_t)clamp(((int32_t)set.seq_length + 15) / 16 + (d > 0 ? 1 : -1), 1, 16);
+            set.seq_length = (uint16_t)(b * 16u);
+            if (set.drum_loop_bars >= 4u) expand_drum_bars(old_eff, eff_drum_loop_len(set.seq_length));
+            int_text(b, val); text_cat(val, " BAR");
+            text_copy(lbl, "REC BARS", 16u);
+            pct = b > 1u ? ((int32_t)b - 1) * 100 / 15 : 0;
+        } else if (k == 1u) {
+            set.rec_quant = set.rec_quant ? 0u : 1u;
+            text_copy(lbl, "REC SYNC", 16u);
+            text_copy(val, set.rec_quant ? "QUANT" : "FREE", 16u);
+            pct = set.rec_quant ? 100 : 0;
+        } else if (k == 2u) {
+            set.rec_count_in = (uint8_t)(((int32_t)set.rec_count_in + (d > 0 ? 1 : 2)) % 3);
+            text_copy(lbl, "COUNT-IN", 16u);
+            text_copy(val, COUNT_IN_NAMES[set.rec_count_in % 3u], 16u);
+            pct = (int32_t)(set.rec_count_in % 3u) * 50;
+        } else {
+            set.metro_mode = (uint8_t)(((int32_t)set.metro_mode + (d > 0 ? 1 : 2)) % 3);
+            text_copy(lbl, "METRO", 16u);
+            text_copy(val, METRO_NAMES[set.metro_mode % 3u], 16u);
+            pct = (int32_t)(set.metro_mode % 3u) * 50;
+        }
         mark_drum_mix_dirty(now);
         sync_engine_cfg();
-        int_text(b, val);
-        text_cat(val, " BAR");
-        show_hud_param(now, (uint8_t)(k + 1u), "REC BARS", val, b > 1u ? ((int32_t)b - 1) * 100 / 15 : 0, COL_RED);
+        show_hud_param(now, (uint8_t)(k + 1u), lbl, val, pct, COL_RED);
         return;
     }
 
@@ -3432,18 +3545,34 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
                 set.drum_loop_bars = (uint8_t)(((int32_t)set.drum_loop_bars + (d > 0 ? 1 : 4)) % 5);
                 expand_drum_bars(old_dlen, eff_drum_loop_len(set.seq_length));
             } else if (k == 2u) {
-                uint32_t old_eff = dlen;
-                uint8_t b = (uint8_t)clamp(((int32_t)set.seq_length + 15) / 16 + (d > 0 ? 1 : -1), 1, 16);
-                set.seq_length = (uint16_t)(b * 16u);
-                if (set.drum_loop_bars >= 4u) expand_drum_bars(old_eff, eff_drum_loop_len(set.seq_length));
+                set.drum_bar_lock = set.drum_bar_lock ? 0u : 1u;
             } else {
-                set.rec_quant = set.rec_quant ? 0u : 1u;
+                set.drum_auto_fill = (uint8_t)(((int32_t)set.drum_auto_fill + (d > 0 ? 1 : 3)) & 3);
             }
+        } else if (sub == 3u) {
+            if (k == 0u) set.duck_amt = (uint8_t)clamp((int32_t)set.duck_amt + d * 4, 0, 100);
+            else if (k == 1u) set.drum_bus = (uint8_t)(((int32_t)set.drum_bus + d + (int32_t)SF_NBUS) % (int32_t)SF_NBUS);
+            else if (k == 2u) set.drum_vol = (uint8_t)clamp((int32_t)set.drum_vol + d * 4, 0, 100);
+            else set.swing = (uint8_t)clamp((int32_t)set.swing + d, 50, 75);
         } else {
             if (k == 0u) set.drum_tune[tr] = (int8_t)clamp((int32_t)set.drum_tune[tr] + d, -12, 12);
             else if (k == 1u) set.drum_decay[tr] = (uint8_t)clamp((int32_t)set.drum_decay[tr] + d * 5, 25, 200);
             else if (k == 2u) set.drum_tone[tr] = (uint8_t)clamp((int32_t)set.drum_tone[tr] + d * 4, 0, 100);
             else set.drum_level[tr] = (uint8_t)clamp((int32_t)set.drum_level[tr] + d * 4, 0, 100);
+        }
+        mark_drum_mix_dirty(now);
+    } else if (ui.page == PAGE_REC) {
+        if (k == 0u) {
+            uint32_t old_eff = eff_drum_loop_len(set.seq_length);
+            uint8_t b = (uint8_t)clamp(((int32_t)set.seq_length + 15) / 16 + (d > 0 ? 1 : -1), 1, 16);
+            set.seq_length = (uint16_t)(b * 16u);
+            if (set.drum_loop_bars >= 4u) expand_drum_bars(old_eff, eff_drum_loop_len(set.seq_length));
+        } else if (k == 1u) {
+            set.rec_quant = set.rec_quant ? 0u : 1u;
+        } else if (k == 2u) {
+            set.rec_count_in = (uint8_t)(((int32_t)set.rec_count_in + (d > 0 ? 1 : 2)) % 3);
+        } else {
+            set.metro_mode = (uint8_t)(((int32_t)set.metro_mode + (d > 0 ? 1 : 2)) % 3);
         }
         mark_drum_mix_dirty(now);
     } else if (ui.page == PAGE_GLO) {
@@ -3483,7 +3612,7 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
         }
     } else if (ui.page == PAGE_HOME && sub == 2u) {
         if (k == 0u) set.synth_vol = (uint8_t)clamp((int32_t)set.synth_vol + d * 4, 0, 100);
-        else if (k == 1u) set.duck_amt = (uint8_t)clamp((int32_t)set.duck_amt + d * 4, 0, 100);
+        else if (k == 1u) set.prog_vol = (uint8_t)clamp((int32_t)set.prog_vol + d * 4, 0, 100);
         else if (k == 2u) set.arp_vol = (uint8_t)clamp((int32_t)set.arp_vol + d * 4, 0, 100);
         else set.drum_vol = (uint8_t)clamp((int32_t)set.drum_vol + d * 4, 0, 100);
     } else if (ui.page == PAGE_HOME && sub == 1u) {
@@ -3508,7 +3637,7 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
         ui.page == PAGE_ENV || ui.page == PAGE_LFO || ui.page == PAGE_EDIT ||
         (ui.page == PAGE_GLO && sub == 1u && k == 2u)) {
         set_dirty = 1u;
-    } else if ((ui.page == PAGE_HOME && sub == 2u) || ui.page == PAGE_ARP || ui.page == PAGE_GLO) {
+    } else if ((ui.page == PAGE_HOME && sub == 2u) || ui.page == PAGE_ARP || ui.page == PAGE_GLO || ui.page == PAGE_REC) {
         mark_drum_mix_dirty(now);
     }
     if ((ui.page == PAGE_HOME && (sub == 0u || (sub == 1u && k > 0u))) ||
@@ -3851,8 +3980,8 @@ static void input(uint32_t now)
     }
     if ((down >> B_SEL) & 1u) {
         if (ui.page == PAGE_SEQ) {
-            ui.sub[PAGE_SEQ] = (uint8_t)((ui.sub[PAGE_SEQ] + 1u) % 3u);
-            show_hud_badge(now, ui.sub[PAGE_SEQ] == 0u ? "DRUM VOX (1/3)" : ui.sub[PAGE_SEQ] == 1u ? "EUCLID & GRV (2/3)" : "LOOP & BARS (3/3)", "", COL_GREEN, 750u);
+            ui.sub[PAGE_SEQ] = (uint8_t)((ui.sub[PAGE_SEQ] + 1u) % 4u);
+            show_hud_badge(now, ui.sub[PAGE_SEQ] == 0u ? "DRUM VOX (1/4)" : (ui.sub[PAGE_SEQ] == 1u ? "EUCLID & GRV (2/4)" : (ui.sub[PAGE_SEQ] == 2u ? "DRUM LOOPING (3/4)" : "SIDECHAIN (4/4)")), "", COL_GREEN, 750u);
         } else {
             uint8_t nx = (ui.page != PAGE_SEL) ? 0u : (ui.sub[PAGE_SEL] + 1u);
             cycle_page_btn(now, PAGE_SEL, nx == 1u ? "FILTER MOD (2/2)" : "FILTER ARCH (1/2)", "", nx == 1u ? COL_AMBER : COL_CYAN);
@@ -3904,7 +4033,7 @@ static void input(uint32_t now)
         if (ui.page != PAGE_SEQ) {
             ui.seq_entered_on_down = 1u;
             ui.page = PAGE_SEQ; ui.sub[PAGE_SEQ] = 0u;
-            show_hud_badge(now, "DRUM VOX (1/3)", "HOLD SEQ+BLK OR EXIT", COL_GREEN, 850u);
+            show_hud_badge(now, "DRUM VOX (1/4)", "HOLD SEQ+BLK OR EXIT", COL_GREEN, 850u);
         } else {
             ui.seq_entered_on_down = 0u;
         }
@@ -3930,7 +4059,7 @@ static void input(uint32_t now)
         if (!seq_perf_used && !ui.seq_did_long && !ui.seq_entered_on_down && ui.page == PAGE_SEQ) {
             if ((uint8_t)(ui.sub[PAGE_SEQ] + 1u) < PAGE_SUBS[PAGE_SEQ]) {
                 ui.sub[PAGE_SEQ]++;
-                show_hud_badge(now, ui.sub[PAGE_SEQ] == 1u ? "EUCLID & GRV (2/3)" : "LOOP & BARS (3/3)", "", COL_GREEN, 800u);
+                show_hud_badge(now, ui.sub[PAGE_SEQ] == 1u ? "EUCLID & GRV (2/4)" : (ui.sub[PAGE_SEQ] == 2u ? "DRUM LOOPING (3/4)" : "SIDECHAIN (4/4)"), "", COL_GREEN, 800u);
             } else {
                 ui.mute_held = 0u; ui.mute_latched = 0u;
                 ui.page = PAGE_HOME; ui.sub[PAGE_HOME] = 0u;
@@ -3953,11 +4082,15 @@ static void input(uint32_t now)
         if (seq_playing) {
             seq_playing = 0u;
             eng.seq_playing = 0u;
+            auto_fill_step15 = 0u;
+            auto_fill_tick_us = 0u;
         } else {
             seq_step = (uint16_t)(1u % len);
             seq_total_steps = 1u;
             tick_acc_us = 0u;
             loop_cycle_us = 0u;
+            auto_fill_step15 = 0u;
+            auto_fill_tick_us = 0u;
             seq_playing = 1u;
             eng.seq_playing = 1u;
         }
@@ -3968,6 +4101,7 @@ static void input(uint32_t now)
         } else {
             uint32_t d;
             sf_dsp_gate_sync(0u);
+            if (set.metro_mode == 2u || (set.metro_mode == 1u && rec_armed)) sf_dsp_click(1u);
             for (d = 0; d < SF_DRUM_VOICES; d++) {
                 if ((set.drum_mute >> d) & 1u) continue;
                 if (set.seq_pat[d][0]) sf_dsp_trigger_drum((uint8_t)d, set.seq_pat[d][0] > 1u ? 124u : 100u);
@@ -4060,22 +4194,37 @@ static void input(uint32_t now)
     }
     if ((up >> B_REC) & 1u) {
         if (!ui.rec_did_long) {
-            if (rec_armed) {
+            if (rec_armed || count_in_active) {
+                uint8_t was_ci = count_in_active ? 1u : 0u;
                 rec_armed = 0u;
                 count_in_active = 0u;
                 count_in_beat = 0u;
-                show_hud_badge(now, "REC OFF", "RECORDING STOPPED", COL_LABEL, 900u);
+                if (ui.page == PAGE_REC) {
+                    uint8_t ret = (ui.prev_rec_page < 14u && ui.prev_rec_page != PAGE_REC) ? ui.prev_rec_page : PAGE_HOME;
+                    ui.page = ret;
+                    ui.sub[ret] = (ui.prev_rec_sub < PAGE_SUBS[ret]) ? ui.prev_rec_sub : 0u;
+                }
+                show_hud_badge(now, was_ci ? "COUNT-IN CANCELLED" : "REC OFF", "RECORDING STOPPED", COL_LABEL, 900u);
             } else {
-                uint8_t has_drums = 0u, d;
+                uint8_t in_seq = (ui.page == PAGE_SEQ) ? 1u : 0u;
+                uint8_t has_drums = 0u, d, has_content, do_ci = 0u;
                 uint32_t s;
                 for (d = 0u; d < SF_DRUM_VOICES && !has_drums; d++) {
                     for (s = 0u; s < SF_SEQ_STEPS; s++) {
                         if (set.seq_pat[d][s]) { has_drums = 1u; break; }
                     }
                 }
-                uint8_t has_content = (synth_loop_cnt > 0u || has_drums) ? 1u : 0u;
+                has_content = (synth_loop_cnt > 0u || has_drums) ? 1u : 0u;
+                if (!in_seq && ui.page != PAGE_REC) {
+                    ui.prev_rec_page = ui.page;
+                    ui.prev_rec_sub = ui.sub[ui.page];
+                    ui.page = PAGE_REC;
+                    ui.sub[PAGE_REC] = 0u;
+                }
+                if (set.rec_count_in == 0u) do_ci = (!has_content && !seq_playing) ? 1u : 0u;
+                else if (set.rec_count_in == 1u) do_ci = (!seq_playing) ? 1u : 0u;
                 rec_armed = 1u;
-                if (!has_content && !seq_playing) {
+                if (do_ci) {
                     uint32_t f = plat_lock();
                     count_in_beat = 1u;
                     count_in_acc_us = 0u;
@@ -4086,13 +4235,16 @@ static void input(uint32_t now)
                 } else {
                     if (!seq_playing) {
                         uint32_t f = plat_lock();
-                        seq_step = 0u; seq_total_steps = 0u; tick_acc_us = 0u; loop_cycle_us = 0u; seq_playing = 1u;
+                        seq_step = 0u; seq_total_steps = 0u; tick_acc_us = 0u; loop_cycle_us = 0u;
+                        auto_fill_step15 = 0u; auto_fill_tick_us = 0u;
+                        seq_playing = 1u; eng.seq_playing = 1u;
                         plat_unlock(f);
                     }
-                    show_hud_badge(now, ui.page == PAGE_SEQ ? "DRUM OVERDUB" : "SYNTH OVERDUB",
-                                   "PLAY NOTES TO LAYER", COL_RED, 950u);
+                    show_hud_badge(now, in_seq ? "DRUM OVERDUB" : "REC LOOPER ARMED",
+                                   in_seq ? "TAP BLK PADS TO RECORD" : "PLAY KEYS OR MIDI TO REC", COL_RED, 950u);
                 }
             }
+            ui.redraw = 1u;
         }
         ui.rec_hold_start = 0u;
     }
@@ -4166,6 +4318,25 @@ static void input(uint32_t now)
             if ((kdown >> k) & 1u) { seq_perf_used = 1u; ui.seq_hold_start = 0u; }
             continue;
         }
+        if ((b >> B_HOME) & 1u) {
+            static const char *const MUTE_LABELS[4] = {"SYNTH MUTE", "ARP MUTE", "PROG MUTE", "DRUMS MUTE"};
+            int mbi = -1;
+            for (i = 0; i < 4u; i++) if (BLK[i] == k) { mbi = (int)i; break; }
+            if (mbi >= 0) {
+                if ((kdown >> k) & 1u) {
+                    ui.home_combo_used = 1u;
+                    ui.home_hold_start = 0u;
+                    live_mutes ^= (uint8_t)(1u << (uint32_t)mbi);
+                    sync_engine_cfg();
+                    show_hud_badge(now, MUTE_LABELS[mbi], ((live_mutes >> mbi) & 1u) ? "MUTED" : "ACTIVE",
+                                   ((live_mutes >> mbi) & 1u) ? COL_RED : COL_GREEN, 950u);
+                    ui.redraw = 1u;
+                    continue;
+                }
+                if (!((kup >> k) & 1u)) continue;
+                if (ui.held_chord_cnt[k] == 0u && !arp_held[k] && !prog_panel_held[k]) continue;
+            }
+        }
         if ((kdown >> k) & 1u) {
 #ifdef APP_TOUCH
             v = touch_sensed(k) ? touch_vel(k) : touch_vel_contact(k);
@@ -4205,7 +4376,7 @@ static void input(uint32_t now)
                     } else if (wi >= 0) {
                         uint32_t dlen = eff_drum_loop_len(set.seq_length);
                         uint32_t play_dstep = (uint32_t)seq_step % dlen;
-                        uint8_t abar = (seq_playing && !rec_armed) ? (uint8_t)(play_dstep / 16u) : (uint8_t)(ui.sel_step / 16u);
+                        uint8_t abar = (seq_playing && !rec_armed && !set.drum_bar_lock) ? (uint8_t)(play_dstep / 16u) : (uint8_t)(ui.sel_step / 16u);
                         if ((uint32_t)abar * 16u >= dlen) abar = (uint8_t)((dlen - 1u) / 16u);
                         uint8_t abs_s = (uint8_t)(abar * 16u + (uint8_t)wi);
                         if ((uint32_t)abs_s >= dlen && abs_s < SF_SEQ_STEPS) {
@@ -4404,7 +4575,7 @@ static void input(uint32_t now)
     }
 
     /* 12-second menu auto-return on non-HOME, non-SEQ pages */
-    if (ui.page != PAGE_HOME && ui.page != PAGE_SEQ && ui.conf_type == CONF_NONE && !rec_armed) {
+    if (ui.page != PAGE_HOME && ui.page != PAGE_SEQ && ui.page != PAGE_REC && ui.conf_type == CONF_NONE && !rec_armed) {
         if ((now - ui.last_menu_ms) >= 12000u) {
             ui.page = PAGE_HOME; ui.sub[PAGE_HOME] = 0u; ui.redraw = 1u;
         }
@@ -5342,6 +5513,8 @@ static void draw_top_bar(uint32_t now, float rms)
         pill = "REC"; pill_bg = COL_RED; pill_fg = C_WHITE;
     } else if (patch_compare_ab) {
         pill = "A/B"; pill_bg = COL_AMBER; pill_fg = COL_BG;
+    } else if (live_mutes) {
+        pill = "MUTE"; pill_bg = COL_RED; pill_fg = C_WHITE;
     } else if (arp_active && ui.page != PAGE_SEQ) {
         pill = synth_loop_cnt ? "A+LP" : (set.arp_latch ? "HLD" : "ARP");
         pill_bg = set.arp_latch ? COL_AMBER : COL_GREEN;
@@ -5448,8 +5621,11 @@ static void draw_page_strip(uint32_t now)
             if (sub == 3u) acc = COL_CYAN;
             else if (sub == 2u) acc = COL_AMBER;
         } else if (p == PAGE_SEQ) {
-            text_copy(title, sub == 2u ? "LOOP & BARS (3/3)" : (sub == 1u ? "EUCLID & GRV (2/3)" : "DRUM VOX (1/3)"), sizeof(title));
-            acc = (ui.mute_held || ui.mute_latched) ? COL_RED : COL_GREEN;
+            text_copy(title, sub == 3u ? "SIDECHAIN (4/4)" : (sub == 2u ? "DRUM LOOPING (3/4)" : (sub == 1u ? "EUCLID & GRV (2/4)" : "DRUM VOX (1/4)")), sizeof(title));
+            acc = (ui.mute_held || ui.mute_latched) ? COL_RED : (sub == 3u ? COL_AMBER : COL_GREEN);
+        } else if (p == PAGE_REC) {
+            text_copy(title, "REC LOOPER", sizeof(title));
+            acc = COL_RED;
         } else if (p == PAGE_BLE) {
             btdev_title(title);
         }
@@ -6193,7 +6369,7 @@ static void draw_center_stage(uint32_t now, float rms)
     } else if (p == PAGE_SEQ) {
         uint32_t dlen = eff_drum_loop_len(set.seq_length);
         uint32_t play_dstep = (uint32_t)seq_step % dlen;
-        uint8_t abar = (seq_playing && !rec_armed) ? (uint8_t)(play_dstep / 16u) : (ui.sel_step / 16u);
+        uint8_t abar = (seq_playing && !rec_armed && !set.drum_bar_lock) ? (uint8_t)(play_dstep / 16u) : (ui.sel_step / 16u);
         uint8_t bars = (uint8_t)((dlen + 15u) / 16u);
         char bpill[10], snum[8];
         if (abar >= bars) abar = 0u;
@@ -6295,6 +6471,45 @@ static void draw_center_stage(uint32_t now, float rms)
             cv_text(12, 118, &FONT_S, l1, COL_AMBER);
             cv_text(12, 140, &FONT_XS, "HOLD GLO+HOME: BLE MIDI", COL_LIGHT);
         }
+    } else if (p == PAGE_REC) {
+        uint32_t slen = set.seq_length < 1u ? 1u : (set.seq_length > SF_SYNTH_MAX_STEPS ? SF_SYNTH_MAX_STEPS : set.seq_length);
+        uint32_t tot_bars = (slen + 15u) / 16u;
+        uint32_t cur_bar = (seq_step / 16u) + 1u;
+        uint32_t bpm_v = set.bpm < 1u ? 1u : (set.bpm > 380u ? 380u : set.bpm);
+        uint64_t base_us = 15000000ULL / (uint64_t)bpm_v;
+        uint64_t tot_us = (uint64_t)slen * base_us;
+        float prog = (seq_playing && tot_us > 0ULL) ? fm_clampf((float)loop_cycle_us / (float)tot_us, 0.0f, 1.0f) : 0.0f;
+        int32_t pw = (int32_t)(prog * 204.0f);
+        char sbuf[32], nb[8];
+        uint16_t bcol = count_in_active ? COL_AMBER : (rec_armed ? COL_RED : COL_LABEL);
+        const char *st_txt = count_in_active ? "COUNT-IN" : (rec_armed ? (seq_playing ? "RECORDING" : "ARMED") : "READY");
+        cv_rect(10, 87, 220, 62, count_in_active ? COL_AMB_DIM : (rec_armed ? COL_RED_DIM : COL_CELL));
+        draw_rect_outline(10, 87, 220, 62, 1, bcol);
+        cv_text(18, 92, &FONT_S, st_txt, count_in_active ? COL_AMBER : (rec_armed ? COL_RED_TXT : COL_TEXT_HI));
+        text_copy(sbuf, "BAR ", sizeof(sbuf));
+        int_text((int32_t)cur_bar, nb); text_cat(sbuf, nb);
+        text_cat(sbuf, "/");
+        int_text((int32_t)tot_bars, nb); text_cat(sbuf, nb);
+        cv_text(222 - text_w(&FONT_S, sbuf), 92, &FONT_S, sbuf, COL_TEXT_HI);
+        cv_rect(18, 113, 204, 10, COL_BAR_BG);
+        if (seq_playing && pw > 0) cv_rect(18, 113, pw, 10, rec_armed ? COL_RED : COL_CYAN);
+        {
+            uint32_t bi;
+            for (bi = 1u; bi < tot_bars; bi++) {
+                int32_t tx = 18 + (int32_t)((bi * 204u) / tot_bars);
+                cv_rect(tx, 112, 1, 12, COL_BG);
+            }
+        }
+        text_copy(sbuf, "NOTES:", sizeof(sbuf));
+        int_text((int32_t)synth_loop_cnt, nb); text_cat(sbuf, nb);
+        text_cat(sbuf, " | ");
+        text_cat(sbuf, set.rec_quant ? "QNT" : "FREE");
+        text_cat(sbuf, " | CI:");
+        text_cat(sbuf, set.rec_count_in == 0u ? "AU" : (set.rec_count_in == 1u ? "1B" : "OF"));
+        text_cat(sbuf, " | M:");
+        text_cat(sbuf, METRO_NAMES[set.metro_mode % 3u]);
+        cv_text(18, 130, &FONT_XS, sbuf, COL_LIGHT);
+        cv_text(16, 152, &FONT_T, "PLAY KEYS | REC:STOP | HOLD:CLR", COL_MUTED);
     } else if (p == PAGE_BLE) {
         int cnt = btdev_count();
         char bhdr[32];
@@ -6319,42 +6534,40 @@ static void draw_center_stage(uint32_t now, float rms)
             }
         }
     } else if (p == PAGE_HOME && sub == 2u) {
-        /* HOME 3/3: MINI MIXER (SYNTH / ARP / DRUMS) & KICK DUCKING METER */
+        /* HOME 3/3: 4-CHANNEL MINI MIXER (SYNTH / PROG / ARP / DRUMS) + LIVE MUTE STATUS */
         char mb[24], nb[8];
+        uint8_t m_syn = (live_mutes & 1u) ? 1u : 0u;
+        uint8_t m_arp = (live_mutes & 2u) ? 1u : 0u;
+        uint8_t m_prg = (live_mutes & 4u) ? 1u : 0u;
+        uint8_t m_drm = (live_mutes & 8u) ? 1u : 0u;
         int32_t sw = (130 * (int32_t)set.synth_vol) / 100;
+        int32_t pw = (130 * (int32_t)set.prog_vol) / 100;
         int32_t aw = (130 * (int32_t)set.arp_vol) / 100;
         int32_t dw = (130 * (int32_t)set.drum_vol) / 100;
-        int32_t dkw = (130 * (int32_t)(vis.duck_pct > 2u ? vis.duck_pct : (uint8_t)((set.duck_amt * 25u) / 100u))) / 100;
-        cv_text(12, 88, &FONT_XS, "SYNTH", COL_CYAN);
+
+        cv_text(12, 88, &FONT_XS, "SYNTH", m_syn ? COL_RED_TXT : COL_CYAN);
         cv_rect(64, 89, 130, 9, COL_CELL);
-        if (sw > 0) cv_rect(64, 89, sw, 9, COL_CYAN);
-        int_text(set.synth_vol, nb); text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%");
-        cv_text(200, 88, &FONT_XS, mb, COL_TEXT_HI);
+        if (sw > 0) cv_rect(64, 89, sw, 9, m_syn ? COL_RED_DIM : COL_CYAN);
+        if (m_syn) cv_text(200, 88, &FONT_XS, "MUTE", COL_RED);
+        else { int_text(set.synth_vol, nb); text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%"); cv_text(200, 88, &FONT_XS, mb, COL_TEXT_HI); }
 
-        cv_text(12, 106, &FONT_XS, "ARP", COL_PURPLE);
+        cv_text(12, 106, &FONT_XS, "PROG", m_prg ? COL_RED_TXT : COL_AMBER);
         cv_rect(64, 107, 130, 9, COL_CELL);
-        if (aw > 0) cv_rect(64, 107, aw, 9, COL_PURPLE);
-        int_text(set.arp_vol, nb); text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%");
-        cv_text(200, 106, &FONT_XS, mb, COL_TEXT_HI);
+        if (pw > 0) cv_rect(64, 107, pw, 9, m_prg ? COL_RED_DIM : COL_AMBER);
+        if (m_prg) cv_text(200, 106, &FONT_XS, "MUTE", COL_RED);
+        else { int_text(set.prog_vol, nb); text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%"); cv_text(200, 106, &FONT_XS, mb, COL_TEXT_HI); }
 
-        cv_text(12, 124, &FONT_XS, "DRUMS", COL_GREEN);
+        cv_text(12, 124, &FONT_XS, "ARP", m_arp ? COL_RED_TXT : COL_PURPLE);
         cv_rect(64, 125, 130, 9, COL_CELL);
-        if (dw > 0) cv_rect(64, 125, dw, 9, COL_GREEN);
-        int_text(set.drum_vol, nb); text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%");
-        cv_text(200, 124, &FONT_XS, mb, COL_TEXT_HI);
+        if (aw > 0) cv_rect(64, 125, aw, 9, m_arp ? COL_RED_DIM : COL_PURPLE);
+        if (m_arp) cv_text(200, 124, &FONT_XS, "MUTE", COL_RED);
+        else { int_text(set.arp_vol, nb); text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%"); cv_text(200, 124, &FONT_XS, mb, COL_TEXT_HI); }
 
-        cv_text(12, 142, &FONT_XS, "DUCK", COL_AMBER);
+        cv_text(12, 142, &FONT_XS, "DRUMS", m_drm ? COL_RED_TXT : COL_GREEN);
         cv_rect(64, 143, 130, 9, COL_CELL);
-        if (dkw > 0) cv_rect(64, 143, dkw, 9, vis.duck_pct > 2u ? COL_RED : COL_AMBER);
-        if (vis.duck_pct > 2u) {
-            int_text((int32_t)vis.duck_pct, nb);
-            text_copy(mb, "-", sizeof(mb)); text_cat(mb, nb); text_cat(mb, "%");
-            cv_text(200, 142, &FONT_XS, mb, COL_RED_TXT);
-        } else {
-            int_text(set.duck_amt, nb);
-            text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%");
-            cv_text(200, 142, &FONT_XS, mb, COL_AMBER);
-        }
+        if (dw > 0) cv_rect(64, 143, dw, 9, m_drm ? COL_RED_DIM : COL_GREEN);
+        if (m_drm) cv_text(200, 142, &FONT_XS, "MUTE", COL_RED);
+        else { int_text(set.drum_vol, nb); text_copy(mb, nb, sizeof(mb)); text_cat(mb, "%"); cv_text(200, 142, &FONT_XS, mb, COL_TEXT_HI); }
     } else if (p == PAGE_HOME && sub == 1u) {
         /* HOME 2/3: AUTO-SAVED PER-PATCH GAIN + TILT EQ / M/S WIDTH / PUNCH */
         char mb[24], nb[8];
@@ -6509,8 +6722,8 @@ static void draw_center_stage(uint32_t now, float rms)
         }
     }
 
-    /* Compact live playhead indicator on non-HOME/non-SEQ pages ONLY under REC mode */
-    if (p != PAGE_HOME && p != PAGE_SEQ && rec_armed) {
+    /* Compact live playhead indicator on non-HOME/non-SEQ/non-REC pages ONLY under REC mode */
+    if (p != PAGE_HOME && p != PAGE_SEQ && p != PAGE_REC && rec_armed) {
         uint32_t slen = set.seq_length < 1u ? 1u : (set.seq_length > SF_SYNTH_MAX_STEPS ? SF_SYNTH_MAX_STEPS : set.seq_length);
         uint32_t bpm_v = set.bpm < 1u ? 1u : (set.bpm > 380u ? 380u : set.bpm);
         uint64_t base_us = 15000000ULL / (uint64_t)bpm_v;
@@ -6639,6 +6852,7 @@ static void update_leds(uint32_t now)
     else if (ui.page == PAGE_HOME) active_page_bit = (1u << B_HOME);
     else if (ui.page == PAGE_SEQ) active_page_bit = (1u << B_SEQ);
     else if (ui.page == PAGE_ARP) active_page_bit = (1u << B_ARP);
+    else if (ui.page == PAGE_REC) active_page_bit = (1u << B_REC);
 
     if (arp_trig_seq != ui.arp_last_trig_seq) {
         ui.arp_last_trig_seq = arp_trig_seq;
@@ -6649,7 +6863,7 @@ static void update_leds(uint32_t now)
     else if (arp_active && arp_order_cnt == 0u) btn |= (1u << B_ARP);
     else if (prog_active && set.prog_style > 0u && ((ui.page == PAGE_ARP && ui.sub[PAGE_ARP] == 2u) || prog_held_cnt > 0u)) btn |= (1u << B_ARP);
     if (set_dirty || mem_snap.valid) btn |= (1u << B_SAVE);
-    if (rec_armed) btn |= (1u << B_REC);
+    if (rec_armed || count_in_active) btn |= (1u << B_REC);
     if (seq_playing) btn |= LED_PLAY_GREEN;
     if (seq_perf_used || seq_fill_mask || eng.fx_riser_on || eng.fx_wash_on) btn |= (1u << B_SEQ);
     dim_b = ((1u << NB) - 1u) & ~btn;
@@ -6657,7 +6871,7 @@ static void update_leds(uint32_t now)
     if (ui.page == PAGE_SEQ) {
         uint32_t dlen = eff_drum_loop_len(set.seq_length);
         uint32_t play_dstep = (uint32_t)seq_step % dlen;
-        uint32_t abar = (seq_playing && !rec_armed) ? (play_dstep / 16u) : (ui.sel_step / 16u);
+        uint32_t abar = (seq_playing && !rec_armed && !set.drum_bar_lock) ? (play_dstep / 16u) : (ui.sel_step / 16u);
         if (abar * 16u >= dlen) abar = (dlen - 1u) / 16u;
         uint32_t i;
         keys |= (1u << BLK[ui.sel_drum]);
@@ -6718,6 +6932,12 @@ static void update_leds(uint32_t now)
         else if (!((keys >> BLK[8]) & 1u)) mid_k |= (1u << BLK[8]);
         if (eng.fx_wash_on) { keys |= (1u << BLK[9]); mid_k &= ~(1u << BLK[9]); }
         else if (!((keys >> BLK[9]) & 1u)) mid_k |= (1u << BLK[9]);
+    } else if ((plat_buttons() >> B_HOME) & 1u) {
+        uint32_t k;
+        for (k = 0u; k < 4u; k++) {
+            if ((live_mutes >> k) & 1u) { keys |= (1u << BLK[k]); mid_k &= ~(1u << BLK[k]); }
+            else { keys &= ~(1u << BLK[k]); mid_k |= (1u << BLK[k]); }
+        }
     }
     plat_lights(btn, keys, dim_b, dim_k, 1);
     plat_lights_mid(0u, mid_k);
@@ -6808,7 +7028,7 @@ int app_expect(const char *what, int *got)
         {"turns5", 10}, {"bpm", 11}, {"sub", 12}, {"drum_vol", 13}, {"drum_lvl0", 14},
         {"rec_quant", 15}, {"loop_cnt", 16}, {"palette", 17}, {"drum_loop_bars", 18},
         {"synth_vol", 19}, {"duck_amt", 20}, {"midi_synth_ch", 21}, {"midi_drum_ch", 22},
-        {"voice_mode", 23}, {"at_dest", 24}, {"arp_vol", 25}
+        {"voice_mode", 23}, {"at_dest", 24}, {"arp_vol", 25}, {"prog_vol", 26}, {"live_mutes", 27}
     };
     for (i = 0; i < sizeof(MAP) / sizeof(MAP[0]); i++) {
         const char *a = what, *b = MAP[i].k;
@@ -6841,6 +7061,8 @@ int app_expect(const char *what, int *got)
             case 23: *got = (int)set.voice_mode; return 1;
             case 24: *got = (int)set.at_dest; return 1;
             case 25: *got = (int)set.arp_vol; return 1;
+            case 26: *got = (int)set.prog_vol; return 1;
+            case 27: *got = (int)live_mutes; return 1;
             }
         }
     }
