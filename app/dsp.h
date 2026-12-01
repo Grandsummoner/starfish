@@ -56,6 +56,7 @@ typedef struct {
     uint8_t mute_flags;        /* bit0=synth, bit1=arp, bit2=prog, bit3=drums */
     uint8_t duck_amt;          /* 0..100 */
     uint8_t duck_src;          /* 0..7 drum voice index (0 = BD kick) */
+    uint16_t duck_rel_ms;      /* 60..480 (default 180) */
     uint8_t audio_out_mode;    /* 0=AUTO 0dB, 1=LINE -6dB, 2=BOOST +3dB */
     uint8_t hp_plugged;        /* 0=unplugged, 1=headphones, 255=unknown */
     uint8_t drum_bus;          /* 0..5 */
@@ -64,7 +65,7 @@ typedef struct {
     uint8_t chord_mode;        /* 0..4 */
     uint8_t voice_mode;        /* 0=POLY, 1=MONO, 2=LEGATO */
     uint8_t at_dest;           /* 0=CUTOFF, 1=VIBRATO, 2=RESO, 3=DRIVE, 4=AMP, 5=OFF */
-    uint8_t arp_mode;          /* 0..5 */
+    uint8_t arp_mode;          /* 0..8 */
     uint8_t arp_rate;          /* 0..9 */
     uint8_t arp_octs;          /* 1..3 */
     uint8_t arp_latch;         /* 0..1 */

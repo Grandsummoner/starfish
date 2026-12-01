@@ -671,9 +671,13 @@ static PLAT_RAM_CODE uint32_t alloc_voice(int8_t note, uint8_t max_poly)
 {
     uint32_t i, best = 0u, active_cnt = 0u;
     uint32_t best_rel = 0xFFFFFFFFu;
+    uint32_t best_rel_non_arp = 0xFFFFFFFFu;
     float min_rel_env = 10.0f;
+    float min_rel_non_arp_env = 10.0f;
     float min_act_env = 10.0f;
+    float min_act_non_arp_env = 10.0f;
     uint32_t best_act = 0u;
+    uint32_t best_act_non_arp = 0xFFFFFFFFu;
 
     for (i = 0; i < SF_MAX_VOICES; i++) {
         if (dsp.voices[i].active && dsp.voices[i].note == note)
@@ -687,23 +691,36 @@ static PLAT_RAM_CODE uint32_t alloc_voice(int8_t note, uint8_t max_poly)
                 return i;
         }
     }
-    /* Steal quietest released voice first, then quietest active voice */
+    /* Steal quietest non-ARP released voice first, then any released, then non-ARP active, then any active */
     for (i = 0; i < SF_MAX_VOICES; i++) {
+        uint8_t is_arp = (dsp.voices[i].src_kind == 1u);
         if (!dsp.voices[i].active)
             continue;
         if (!dsp.voices[i].gate) {
+            if (!is_arp && dsp.voices[i].amp_env < min_rel_non_arp_env) {
+                min_rel_non_arp_env = dsp.voices[i].amp_env;
+                best_rel_non_arp = i;
+            }
             if (dsp.voices[i].amp_env < min_rel_env) {
                 min_rel_env = dsp.voices[i].amp_env;
                 best_rel = i;
             }
+        }
+        if (!is_arp && dsp.voices[i].amp_env < min_act_non_arp_env) {
+            min_act_non_arp_env = dsp.voices[i].amp_env;
+            best_act_non_arp = i;
         }
         if (dsp.voices[i].amp_env < min_act_env) {
             min_act_env = dsp.voices[i].amp_env;
             best_act = i;
         }
     }
+    if (best_rel_non_arp != 0xFFFFFFFFu)
+        return best_rel_non_arp;
     if (best_rel != 0xFFFFFFFFu)
         return best_rel;
+    if (best_act_non_arp != 0xFFFFFFFFu)
+        return best_act_non_arp;
     best = best_act;
     return best;
 }
@@ -829,7 +846,7 @@ static PLAT_RAM_CODE void internal_note_on(uint8_t note, uint8_t vel, uint8_t is
         for (pi = 0u; pi < SF_MAX_VOICES; pi++) {
             if (dsp.voices[pi].active && dsp.voices[pi].gate && !dsp.voices[pi].is_jingle) { any_prev = 1u; break; }
         }
-        if (!any_prev && !(dsp.cfg && dsp.cfg->seq_playing)) dsp.gate_ph = 0.0f;
+        if (!any_prev && !(dsp.cfg && (dsp.cfg->seq_playing || sf_gate_shape(&dsp.cfg->patch) > 0u))) dsp.gate_ph = 0.0f;
         if (vmode != 0u) mono_stack_push((int8_t)note);
         else dsp.mono_len = 0u;
     }
@@ -1686,6 +1703,9 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         float poly_norm = (active_cnt <= 2u) ? 1.0f : (1.0f / (1.0f + (float)(active_cnt - 2u) * 0.12f));
         float s_lvl = patch_g * poly_norm;
         float duck_amt_f = sf_clamp((float)cfg->duck_amt * 0.01f, 0.0f, 1.0f);
+        uint16_t rel_ms = cfg->duck_rel_ms < 50u ? 180u : cfg->duck_rel_ms;
+        float duck_rel_sec = sf_clamp((float)rel_ms * 0.001f, 0.05f, 0.60f);
+        float duck_rel_c = sf_ram_expf(-INV_SR / duck_rel_sec);
         if (dsp.s_lvl_cur < 0.0f)
             dsp.s_lvl_cur = s_lvl;
         if (dsp.duck_trig) {
@@ -1698,7 +1718,7 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 dsp.duck_env += (1.0f - dsp.duck_env) * 0.025f;
                 dsp.duck_atk_rem--;
             } else {
-                dsp.duck_env = sf_flush(dsp.duck_env * 0.999874f);
+                dsp.duck_env = sf_flush(dsp.duck_env * duck_rel_c);
             }
             float sg = dsp.s_lvl_cur * (1.0f - dsp.duck_env * duck_amt_f * 0.92f);
             block_l[i] *= sg;

@@ -257,7 +257,7 @@
   }
   .btn-grid {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
   }
   .btn-group-label {
@@ -650,9 +650,9 @@
         <h3 style="margin:0 0 12px;font-size:18px;">Audio &amp; MIDI Routing (GLO 4/4 &amp; REC)</h3>
         <ul class="clean-list">
           <li><strong>USB Audio Independence:</strong> The physical speaker/headphone amplifier level is controlled on <code>GLO 4/4 → K4 (OUT LEVEL)</code> (`AUTO 0dB`, `LINE -6dB`, `BOOST +3dB`) while USB Audio stays at full 44.1 kHz studio line level.</li>
-          <li><strong>USB Synth + Drum Mix:</strong> <code>HOME 3/3</code> balances global <code>SYNTH LVL</code>, <code>PROG LVL</code>, <code>ARP LVL</code>, and <code>DRM LVL</code>; sidechain <code>KICK DUCK</code>, <code>DRM BUS</code>, <code>DRM LVL</code>, and <code>SWING</code> live on <code>SEQ 4/4</code>.</li>
+          <li><strong>USB Synth + Drum Mix:</strong> <code>HOME 3/3</code> balances global <code>SYNTH LVL</code>, <code>KICK DUCK</code> (sidechain compression depth), <code>DUCK SRC</code> (any of the 8 drum voices <code>BD..RS</code>), and <code>DRM LVL</code>.</li>
           <li><strong>Bluetooth MIDI (REC / GLO+HOME):</strong> Hold <code>GLO + HOME</code> to open the BLE scan/connect list for wireless keyboards or computers; toggle BT radio and routing (`PC + KYBD`, `KYBD HOST`, `PC DEVICE`, `OFF`) on <code>GLO 4/4 → K3</code>.</li>
-          <li><strong>Hardware Combos &amp; Easter Eggs:</strong> Press <code>OCT- + OCT+</code> together for the <strong>STARFISH About App</strong> page &amp; Chorusy Cmaj9 shimmer; hold <code>HOME + F#3/G#3/A#3/C#4</code> (top leftmost 4 black keys) to toggle 1-button Live Mutes for <code>SYNTH</code>, <code>ARP</code>, <code>PROG</code>, and <code>DRUMS</code>; hold <code>HOME + SEL</code> for A/B Patch Compare; press <code>HOME + SAVE</code> (or hold <code>HOME</code> 0.45s) for <strong>Live Memory Lock</strong> and 1-tap <code>SAVE</code> snap-back; hold <code>GLO + ARP</code> for Disco Starfish; hold <code>ARP + OCT+/-</code> for Arp Latch; tap <code>REC</code> in Synth mode for <strong>REC LOOPER</strong> (<code>K1:REC BARS</code>, <code>K2:REC SYNC</code>, <code>K3:COUNT-IN</code>, <code>K4:METRO</code>), or hold <code>REC + K1–K4/SELECT</code> from any page (hold <code>REC</code> 1.5s untouched to clear loops).</li>
+          <li><strong>Hardware Combos &amp; Easter Eggs:</strong> Press <code>OCT- + OCT+</code> together for the <strong>STARFISH About App</strong> page &amp; Chorusy Cmaj9 shimmer; hold <code>HOME + SEL</code> for A/B Patch Compare; press <code>HOME + SAVE</code> (or hold <code>HOME</code> 0.45s) for <strong>Live Memory Lock</strong> and 1-tap <code>SAVE</code> snap-back; hold <code>GLO + ARP</code> for Disco Starfish; hold <code>ARP + OCT+/-</code> for Arp Latch; hold <code>REC + Knob/SELECT</code> to adjust Synth Recording Bars (1–16).</li>
           <li><strong>SEQ Live Fills &amp; Transitions:</strong> While playing, hold <code>SEQ + Black Keys 1–8</code> (<code>C#..F#2</code>) for <code>1/32</code> multi-track drum rolls, <code>SEQ + Black Key 9</code> (<code>G#2</code>) for a Riser build, and <code>SEQ + Black Key 10</code> (<code>A#2</code>) for a Wash transition.</li>
           <li><strong>Channel Assignment:</strong> <code>GLO 4/4</code> sets Synth RX/TX MIDI channel (K1: OMNI / 1–16) and Drum MIDI channel (K2: OFF / 1–16).</li>
         </ul>
@@ -727,12 +727,12 @@
         },
         {
           title: "GLOBAL MIX (3/3)",
-          sub: "4-bus live mini-mixer (Synth, Prog, Arp, Drum) & HOME + F#3..C#4 Live Mutes",
-          note: "Hold HOME + top leftmost 4 black keys (F#3..C#4) to toggle non-destructive Live Mutes for SYNTH, ARP, PROG, and DRUMS. Kick Duck moved to SEQ 4/4.",
+          sub: "Global synth level, sidechain ducking & drum bus balance",
+          note: "Global settings apply across every patch and persist automatically.",
           knobs: [
-            { name: "SYNTH LVL", min: 0, max: 100, val: 85, unit: "%", fmt: v => `${v}%`, desc: "Live keyboard & synth loop bus output level." },
-            { name: "PROG LVL", min: 0, max: 100, val: 100, unit: "%", fmt: v => `${v}%`, desc: "Independent chord progression engine output level." },
-            { name: "ARP LVL", min: 0, max: 100, val: 100, unit: "%", fmt: v => `${v}%`, desc: "Independent arpeggiator bus output level." },
+            { name: "SYNTH LVL", min: 0, max: 100, val: 85, unit: "%", fmt: v => `${v}%`, desc: "Master synthesizer output bus level relative to drums." },
+            { name: "KICK DUCK", min: 0, max: 100, val: 38, unit: "%", fmt: v => `${v}%`, desc: "Sidechain compression ducking amount applied to synth voices on drum hits." },
+            { name: "DUCK SRC", min: 0, max: 7, val: 0, unit: "", fmt: v => ["BD","SD","CH","OH","CP","TM","RD","RS"][v], desc: "Drum voice triggering sidechain pumping (BD Kick through RS Rimshot)." },
             { name: "DRM LVL", min: 0, max: 100, val: 82, unit: "%", fmt: v => `${v}%`, desc: "Master drum sequencer output level." }
           ]
         }
@@ -747,8 +747,8 @@
           knobs: [
             { name: "CHORUS", min: 0, max: 100, val: 48, unit: "%", fmt: v => `${v}%`, desc: "BBD-style stereo chorus ensemble depth (water-ripple wave arcs)." },
             { name: "PHASER", min: 0, max: 100, val: 35, unit: "%", fmt: v => `${v}%`, desc: "All-pass phaser wet mix (gliding force-field filament arc)." },
-            { name: "DELAY", min: 0, max: 100, val: 65, unit: "", fmt: v => v > 78 ? ["1/16","1/8T","1/8","1/8D","1/4","1/4D"][Math.min(5, Math.floor((v-79)/4))] : `${(0.05 + (v/78)*0.75).toFixed(2)}s`, desc: "Delay time in seconds or BPM-synced subdivisions with ~255 Hz wet-return high-pass filter (comet echo trail diamonds)." },
-            { name: "REVERB", min: 0, max: 100, val: 42, unit: "%", fmt: v => `${v}%`, desc: "Stereo Schroeder diffuser reverb with ~260 Hz wet high-pass filter to keep low end tight (magic aura orb & embers)." }
+            { name: "DELAY", min: 0, max: 100, val: 65, unit: "", fmt: v => v > 78 ? ["1/16","1/8T","1/8","1/8D","1/4","1/4D"][Math.min(5, Math.floor((v-79)/4))] : `${(0.05 + (v/78)*0.75).toFixed(2)}s`, desc: "Delay time in seconds or BPM-synced subdivisions (comet echo trail diamonds)." },
+            { name: "REVERB", min: 0, max: 100, val: 42, unit: "%", fmt: v => `${v}%`, desc: "Stereo Schroeder diffuser reverb mix and bloom (magic aura orb & embers)." }
           ]
         },
         {
@@ -831,23 +831,23 @@
       subs: [
         {
           title: "LFO 1 MATRIX (1/3)",
-          sub: "16 modulation targets including 5 oscillator destinations (PW/WT, Osc2 Det, FM, Ring, Drive)",
-          note: "Targets: CUT1, CUT2, RESO, PITCH, PAN, SPR, AMP, CHO, PHS, DLY, REV, PW/WT, O2DET, FM, RING, DRV.",
+          sub: "11 modulation targets with built-in FX & amp spike protection",
+          note: "Targets: FLT1 CUT, FLT2 CUT, RESO, PITCH, PAN, SPREAD, AMP, CHORUS, PHASER, DELAY, REVERB.",
           knobs: [
             { name: "RATE", min: 0, max: 127, val: 38, unit: "", fmt: v => `${(0.1 + (v/127)*19.9).toFixed(1)}Hz`, desc: "Oscillation speed (0.1 Hz to 20 Hz)." },
-            { name: "AMOUNT", min: 0, max: 100, val: 45, unit: "%", fmt: v => `${v}%`, desc: "Modulation intensity with automatic headroom & resonance spike protection." },
-            { name: "DESTINATION", min: 0, max: 15, val: 0, unit: "", fmt: v => ["CUT1","CUT2","RESO","PITCH","PAN","SPR","AMP","CHO","PHS","DLY","REV","PW/WT","O2DET","FM","RING","DRV"][v], desc: "Destination parameter modulated by LFO 1 (16 destinations)." },
+            { name: "AMOUNT", min: 0, max: 100, val: 45, unit: "%", fmt: v => `${v}%`, desc: "Modulation intensity with automatic FX headroom compensation." },
+            { name: "DESTINATION", min: 0, max: 10, val: 0, unit: "", fmt: v => ["CUT1","CUT2","RESO","PITCH","PAN","SPR","AMP","CHO","PHS","DLY","REV"][v], desc: "Destination parameter modulated by LFO 1." },
             { name: "SHAPE", min: 0, max: 3, val: 0, unit: "", fmt: v => ["SINE","TRI","SAW","SQR"][v], desc: "LFO waveform (Sine, Triangle, Sawtooth, Square)." }
           ]
         },
         {
           title: "LFO 2 MATRIX (2/3)",
-          sub: "Independent second modulation lane across all 16 destinations",
-          note: "Combine Filter LFO 1 with PW/WT, Osc2 Detune, FM Amt, Ring Mod, or Drive LFO 2 motion.",
+          sub: "Independent second modulation lane",
+          note: "Combine slow Filter LFO 1 with rhythmic Pan, Pitch, or Phaser LFO 2 motion.",
           knobs: [
             { name: "RATE", min: 0, max: 127, val: 54, unit: "", fmt: v => `${(0.1 + (v/127)*19.9).toFixed(1)}Hz`, desc: "LFO 2 speed." },
             { name: "AMOUNT", min: 0, max: 100, val: 32, unit: "%", fmt: v => `${v}%`, desc: "LFO 2 depth." },
-            { name: "DESTINATION", min: 0, max: 15, val: 4, unit: "", fmt: v => ["CUT1","CUT2","RESO","PITCH","PAN","SPR","AMP","CHO","PHS","DLY","REV","PW/WT","O2DET","FM","RING","DRV"][v], desc: "Destination parameter for LFO 2 (16 destinations)." },
+            { name: "DESTINATION", min: 0, max: 10, val: 4, unit: "", fmt: v => ["CUT1","CUT2","RESO","PITCH","PAN","SPR","AMP","CHO","PHS","DLY","REV"][v], desc: "Destination parameter for LFO 2." },
             { name: "SHAPE", min: 0, max: 3, val: 1, unit: "", fmt: v => ["SINE","TRI","SAW","SQR"][v], desc: "LFO 2 waveform." }
           ]
         },
@@ -941,7 +941,7 @@
     SEQ: {
       subs: [
         {
-          title: "DRUM VOICE (1/4)",
+          title: "DRUM VOICE (1/3)",
           sub: "Per-track drum synthesis shaping (BD, SD, CH, OH, CP, TM, RD, RS)",
           note: "Turn SELECT in SEQ mode or tap top black capsule keys 1–8 to choose a drum voice; PRESETS selects Kit; ALGORITHM selects Drum Bus DSP.",
           knobs: [
@@ -952,9 +952,9 @@
           ]
         },
         {
-          title: "EUCLID & GRV (2/4)",
+          title: "EUCLID & GRV (2/3)",
           sub: "Euclidean pattern generator, rotation, swing & 12 instant groove presets",
-          note: "Global Swing lives here and on SEQ 4/4; K4 loads 12 preset drum grooves without clearing custom edits unintentionally.",
+          note: "Global Swing lives cleanly here once; K4 loads 12 preset drum grooves without clearing custom edits unintentionally.",
           knobs: [
             { name: "EUC HITS", min: 0, max: 16, val: 4, unit: "", fmt: v => `${v}/16`, desc: "Euclidean pulse count across the active drum loop length." },
             { name: "ROTATE", min: 0, max: 15, val: 0, unit: "", fmt: v => `+${v}`, desc: "Step phase rotation shift for the Euclidean pattern." },
@@ -963,40 +963,14 @@
           ]
         },
         {
-          title: "DRUM LOOPING (3/4)",
-          sub: "Bar view selector, independent drum loop length, bar follow lock & auto turnaround fills",
-          note: "Dedicated 100% to drum looping. Turn AUTO FILL to inject automatic snare/tom builds + step-15 1/32 ratchets (yields automatically if manual SEQ+BLK fill is held). Synth recording length lives on REC LOOPER.",
+          title: "LOOP & BARS (3/3)",
+          sub: "Bar view selector, independent drum loop length, synth rec bars & quantize",
+          note: "REC BARS sets synth loop length (1–16 bars) and SYNC SEQ drum length. Shortcut: hold REC + turn any knob (K1–K4) or SELECT from any Synth page.",
           knobs: [
-            { name: "VIEW BAR", min: 1, max: 4, val: 1, unit: "", fmt: v => `BAR ${v}`, desc: "Selects which 16-step bar (BAR 1..4) is shown on the OLED and white keys." },
+            { name: "VIEW BAR", min: 1, max: 4, val: 1, unit: "", fmt: v => `BAR ${v}`, desc: "Selects which 16-step page (BAR 1..4) is shown on the OLED and white keys." },
             { name: "DRM LOOP", min: 0, max: 4, val: 0, unit: "", fmt: v => ["1 BAR","2 BAR","3 BAR","4 BAR","SYNC SEQ"][v], desc: "Drum pattern length (1–4 bars independent, or locked to REC BARS)." },
-            { name: "BAR VIEW", min: 0, max: 1, val: 0, unit: "", fmt: v => v ? "PINNED" : "FOLLOW", desc: "FOLLOW auto-scrolls the active drum bar during playback; PINNED keeps your VIEW BAR fixed." },
-            { name: "AUTO FILL", min: 0, max: 3, val: 0, unit: "", fmt: v => ["OFF","LAST BAR","EVERY 4B","EVERY 8B"][v], desc: "Automatic turnaround fill on beats 4.1–4.4 + step-15 1/32 ratchet." }
-          ]
-        },
-        {
-          title: "SIDECHAIN (4/4)",
-          sub: "Kick-triggered sidechain ducking, Drum Bus DSP, Drum Level & Swing",
-          note: "KICK DUCK sits here alongside Drum Bus & Level so HOME 3/3 stays a pure 4-bus mini mixer (SYNTH, PROG, ARP, DRM).",
-          knobs: [
-            { name: "KICK DUCK", min: 0, max: 100, val: 38, unit: "%", fmt: v => `${v}%`, desc: "Kick-triggered sidechain compression depth applied to synth voices." },
-            { name: "DRM BUS", min: 0, max: 3, val: 0, unit: "", fmt: v => ["CLEAN","PUNCH","CRUSH","SAT"][v], desc: "Master Drum Bus DSP saturation & punch processor." },
-            { name: "DRM LVL", min: 0, max: 100, val: 82, unit: "%", fmt: v => `${v}%`, desc: "Master drum sequencer output level (mirrored with HOME 3/3)." },
-            { name: "SWING", min: 50, max: 75, val: 52, unit: "%", fmt: v => `${v}%`, desc: "Global sequencer & arp shuffle timing (50%–75%)." }
-          ]
-        }
-      ]
-    },
-    REC: {
-      subs: [
-        {
-          title: "REC LOOPER",
-          sub: "Single-tap from Synth mode to arm & open looper knobs; hold REC + K1–K4 anywhere",
-          note: "Tap REC from Synth pages to arm (with optional Count-In) and open REC LOOPER; tap REC again to stop and return to your previous page. Hold REC (1.5s) untouched to open CLEAR LOOP (SYNTH / DRUMS / BOTH).",
-          knobs: [
-            { name: "REC BARS", min: 1, max: 16, val: 1, unit: "", fmt: v => `${v} BAR`, desc: "Synth loop recording length (1 to 16 bars). Also drives SYNC SEQ drum length." },
-            { name: "REC SYNC", min: 0, max: 1, val: 1, unit: "", fmt: v => v ? "QUANT" : "FREE", desc: "Quantizes synth loop recording to 16th steps or records unquantized free timing." },
-            { name: "COUNT-IN", min: 0, max: 2, val: 0, unit: "", fmt: v => ["AUTO","1 BAR","OFF"][v], desc: "4-beat count-in before bar 1: AUTO (empty & stopped), always 1 BAR from stop, or OFF." },
-            { name: "METRO", min: 0, max: 2, val: 0, unit: "", fmt: v => ["OFF","REC","ON"][v], desc: "Quarter-note metronome click: OFF, only while REC armed, or always ON during playback." }
+            { name: "REC BARS", min: 1, max: 16, val: 1, unit: "", fmt: v => `${v} BAR`, desc: "Synth loop recording length (1 to 16 bars). Shortcut: Hold REC + Knob/SELECT." },
+            { name: "REC SYNC", min: 0, max: 1, val: 1, unit: "", fmt: v => v?"QUANT":"FREE", desc: "Quantizes synth loop recording to 16th/bar timing or free unquantized." }
           ]
         }
       ]
@@ -1055,7 +1029,7 @@
   let curSub = 0;
   let oledOverlay = null; // null | "boot" | "about"
 
-  const pageOrder = ["HOME", "FX", "SEL", "ENV", "LFO", "EDIT", "ARP", "SEQ", "REC", "GLO"];
+  const pageOrder = ["HOME", "FX", "SEL", "ENV", "LFO", "EDIT", "ARP", "SEQ", "GLO"];
   const pageBtnsEl = document.getElementById("pageButtons");
   const knobCtrlsEl = document.getElementById("knobControls");
   const subIndEl = document.getElementById("subIndicator");
@@ -1613,28 +1587,6 @@
         if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
       ctx.stroke();
-    } else if (curPage === "REC") {
-      const totBars = Math.max(1, Math.min(16, ks[0].val));
-      const loopProg = ((t * 0.45) % 1);
-      const curBar = Math.floor(loopProg * totBars) + 1;
-      const pw = Math.round(loopProg * 204);
-      ctx.fillStyle = "rgba(239,68,68,0.16)"; ctx.fillRect(10, 87, 220, 62);
-      ctx.strokeStyle = "#ef4444"; ctx.lineWidth = 1; ctx.strokeRect(10.5, 87.5, 219, 61);
-      ctx.fillStyle = "#fca5a5"; ctx.font = "800 12px sans-serif";
-      ctx.fillText("RECORDING", 18, 102);
-      ctx.fillStyle = "#f8fafc"; ctx.font = "700 11px monospace"; ctx.textAlign = "right";
-      ctx.fillText(`BAR ${curBar}/${totBars}`, 222, 102);
-      ctx.textAlign = "left";
-      ctx.fillStyle = "#0b0f18"; ctx.fillRect(18, 113, 204, 10);
-      ctx.fillStyle = "#ef4444"; ctx.fillRect(18, 113, pw, 10);
-      for (let bi = 1; bi < totBars; bi++) {
-        ctx.fillStyle = "#07090e";
-        ctx.fillRect(18 + Math.round((bi * 204) / totBars), 112, 1, 12);
-      }
-      ctx.fillStyle = "#cbd5e1"; ctx.font = "700 9px monospace";
-      ctx.fillText(`NOTES:4 | ${ks[1].fmt(ks[1].val).slice(0,4)} | CI:${["AU","1B","OF"][ks[2].val]} | M:${ks[3].fmt(ks[3].val)}`, 18, 139, 204);
-      ctx.fillStyle = "#64748b"; ctx.font = "700 8px monospace";
-      ctx.fillText("PLAY KEYS | REC:STOP | HOLD:CLR", 16, 159, 208);
     } else if (curPage === "GLO" && curSub === 1) {
       // GLO 2/4 2x4 Theme Swatch Grid + Voice Mode readout
       ctx.fillStyle = "#e2e8f0";

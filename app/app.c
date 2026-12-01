@@ -3,7 +3,7 @@
 #include "dsp.h"
 #include "presets_rom.h"
 
-#define SET_MAGIC      0x53545339u
+#define SET_MAGIC      0x5354533Au
 #define BANKX_MAGIC    0x53545832u
 #define SYNTH_LOOP_MAX 256u
 #define BOOT_SPLASH_MS 3400u
@@ -63,6 +63,8 @@ typedef struct {
     uint8_t arp_vol;                    /* 0..100 */
     uint8_t drum_vol;                   /* 0..100 */
     uint8_t duck_amt;                   /* 0..100 */
+    uint8_t duck_src;                   /* 0..7 drum voice (0=BD..7=RS) */
+    uint16_t duck_rel_ms;               /* 60..480 (default 180) */
     uint8_t prog_vol;                   /* 0..100 */
     uint8_t drum_bus;                   /* 0..5 */
     uint8_t drum_preset;                /* 0..11=presets, 12=CLEAR/CUSTOM */
@@ -226,6 +228,8 @@ typedef struct {
     uint8_t arp_vol;
     uint8_t drum_vol;
     uint8_t duck_amt;
+    uint8_t duck_src;
+    uint16_t duck_rel_ms;
     uint8_t drum_kit;
     uint8_t drum_bus;
     uint8_t drum_mute;
@@ -707,7 +711,8 @@ static void sync_engine_cfg(void)
     eng.drum_vol = set.drum_vol;
     eng.mute_flags = live_mutes;
     eng.duck_amt = set.duck_amt;
-    eng.duck_src = 0u;
+    eng.duck_src = set.duck_src % SF_DRUM_VOICES;
+    eng.duck_rel_ms = set.duck_rel_ms;
     eng.audio_out_mode = set.audio_out_mode;
     eng.hp_plugged = (uint8_t)(hp == 0 ? 0u : (hp == 1 ? 1u : 255u));
     eng.drum_bus = set.drum_bus;
@@ -801,10 +806,20 @@ static void load_preset(uint8_t bank, uint8_t prog)
     static const uint8_t PRESET_ARP_RATE_MAP[4] = {2u, 5u, 7u, 8u};
     uint8_t keep_arp = arp_active;
     uint8_t keep_latch = set.arp_latch;
+    uint8_t keep_gate = sf_gate_shape(&set.patch);
+    uint8_t keep_gd = sf_gate_depth_idx(&set.patch);
+    uint8_t keep_gs = sf_gate_smooth_idx(&set.patch);
+    uint8_t keep_gr = sf_gate_rate(&set.patch);
     sf_dsp_all_notes_off();
     set.bank = bank % 10u;
     set.prog = (uint8_t)(prog % bank_len(set.bank));
     mem_copy(&set.patch, get_preset_ptr(set.bank, set.prog), (uint32_t)sizeof(sf_preset_t));
+    if (keep_gate > 0u) {
+        sf_set_gate_shape(&set.patch, keep_gate);
+        sf_set_gate_depth_idx(&set.patch, (int32_t)keep_gd);
+        sf_set_gate_smooth_idx(&set.patch, (int32_t)keep_gs);
+        sf_set_gate_rate(&set.patch, keep_gr);
+    }
     mem_copy(&patch_baseline, &set.patch, (uint32_t)sizeof(sf_preset_t));
     cur_patch_gain_db = (int8_t)clamp((int32_t)set.preset_gain_db[preset_flat_idx(set.bank, set.prog)], -12, 12);
     patch_compare_ab = 0u;
@@ -1042,6 +1057,8 @@ static void settings_defaults(void)
     set.arp_vol = 100u;
     set.drum_vol = 92u;
     set.duck_amt = 35u;
+    set.duck_src = 0u;
+    set.duck_rel_ms = 180u;
     set.prog_vol = 100u;
     live_mutes = 0u;
     set.drum_bus = 0u;
@@ -1111,6 +1128,8 @@ static void load_all_from_store(int allow_ble_start)
         if (set.arp_vol > 100u) set.arp_vol = 100u;
         if (set.drum_vol > 100u) set.drum_vol = 92u;
         if (set.duck_amt > 100u) set.duck_amt = 35u;
+        if (set.duck_src >= SF_DRUM_VOICES) set.duck_src = 0u;
+        if (set.duck_rel_ms < 60u || set.duck_rel_ms > 480u) set.duck_rel_ms = 180u;
         if (set.prog_vol > 100u) set.prog_vol = 100u;
         live_mutes = 0u;
         if (set.drum_bus >= SF_NBUS) set.drum_bus = 0u;
@@ -2867,6 +2886,8 @@ static void mem_arm_toggle(uint32_t now)
         mem_snap.arp_vol = set.arp_vol;
         mem_snap.drum_vol = set.drum_vol;
         mem_snap.duck_amt = set.duck_amt;
+        mem_snap.duck_src = set.duck_src;
+        mem_snap.duck_rel_ms = set.duck_rel_ms;
         mem_snap.drum_kit = set.drum_kit;
         mem_snap.drum_bus = set.drum_bus;
         mem_snap.drum_mute = set.drum_mute;
@@ -2915,6 +2936,8 @@ static void mem_recall(uint32_t now)
     set.arp_vol = mem_snap.arp_vol;
     set.drum_vol = mem_snap.drum_vol;
     set.duck_amt = mem_snap.duck_amt;
+    set.duck_src = mem_snap.duck_src;
+    set.duck_rel_ms = mem_snap.duck_rel_ms;
     set.drum_kit = mem_snap.drum_kit;
     set.drum_bus = mem_snap.drum_bus;
     set.drum_mute = mem_snap.drum_mute;
@@ -3260,10 +3283,10 @@ static void knob_label_val(uint8_t k, char lbl[16], char val[16], int32_t *pct)
             else if (k == 2u) { text_copy(lbl, "BAR VIEW", 16u); text_copy(val, set.drum_bar_lock ? "PINNED" : "FOLLOW", 16u); *pct = set.drum_bar_lock ? 100 : 0; }
             else { text_copy(lbl, "AUTO FILL", 16u); text_copy(val, AUTO_FILL_NAMES[af], 16u); *pct = (int32_t)af * 33; }
         } else if (sub == 3u) {
-            if (k == 0u) { text_copy(lbl, "KICK DUCK", 16u); int_text(set.duck_amt, val); text_cat(val, "%"); *pct = set.duck_amt; }
-            else if (k == 1u) { uint8_t bi = set.drum_bus % SF_NBUS; text_copy(lbl, "DRM BUS", 16u); text_copy(val, BUS_NAMES[bi], 16u); *pct = ((int32_t)bi * 100) / (int32_t)(SF_NBUS - 1u); }
-            else if (k == 2u) { text_copy(lbl, "DRM LVL", 16u); int_text(set.drum_vol, val); text_cat(val, "%"); *pct = set.drum_vol; }
-            else { text_copy(lbl, "SWING", 16u); int_text(set.swing, val); text_cat(val, "%"); *pct = ((int32_t)set.swing - 50) * 4; }
+            if (k == 0u) { text_copy(lbl, "DUCK AMT", 16u); int_text(set.duck_amt, val); text_cat(val, "%"); *pct = set.duck_amt; }
+            else if (k == 1u) { uint8_t ds = set.duck_src % SF_DRUM_VOICES; text_copy(lbl, "DUCK SRC", 16u); text_copy(val, DRUM_NAMES[ds], 16u); *pct = ((int32_t)ds * 100) / (int32_t)(SF_DRUM_VOICES - 1u); }
+            else if (k == 2u) { uint16_t dr = (uint16_t)clamp((int32_t)set.duck_rel_ms, 60, 480); text_copy(lbl, "DUCK REL", 16u); int_text((int32_t)dr, val); text_cat(val, "ms"); *pct = ((int32_t)dr - 60) * 100 / 420; }
+            else { uint8_t bi = set.drum_bus % SF_NBUS; text_copy(lbl, "DRM BUS", 16u); text_copy(val, BUS_NAMES[bi], 16u); *pct = ((int32_t)bi * 100) / (int32_t)(SF_NBUS - 1u); }
         } else {
             if (k == 0u) { text_copy(lbl, "TUNE", 16u); int8_t tn = set.drum_tune[tr]; if (tn >= 0) text_copy(val, "+", 16u); int_text(tn, val + (tn >= 0 ? 1 : 0)); text_cat(val, "st"); *pct = ((int32_t)tn + 12) * 100 / 24; }
             else if (k == 1u) { text_copy(lbl, "DECAY", 16u); int_text(set.drum_decay[tr], val); text_cat(val, "%"); *pct = ((int32_t)set.drum_decay[tr] - 25) * 100 / 175; }
@@ -3551,9 +3574,9 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
             }
         } else if (sub == 3u) {
             if (k == 0u) set.duck_amt = (uint8_t)clamp((int32_t)set.duck_amt + d * 4, 0, 100);
-            else if (k == 1u) set.drum_bus = (uint8_t)(((int32_t)set.drum_bus + d + (int32_t)SF_NBUS) % (int32_t)SF_NBUS);
-            else if (k == 2u) set.drum_vol = (uint8_t)clamp((int32_t)set.drum_vol + d * 4, 0, 100);
-            else set.swing = (uint8_t)clamp((int32_t)set.swing + d, 50, 75);
+            else if (k == 1u) set.duck_src = (uint8_t)(((int32_t)set.duck_src + d + (int32_t)SF_DRUM_VOICES) % (int32_t)SF_DRUM_VOICES);
+            else if (k == 2u) set.duck_rel_ms = (uint16_t)clamp((int32_t)set.duck_rel_ms + d * 20, 60, 480);
+            else set.drum_bus = (uint8_t)(((int32_t)set.drum_bus + d + (int32_t)SF_NBUS) % (int32_t)SF_NBUS);
         } else {
             if (k == 0u) set.drum_tune[tr] = (int8_t)clamp((int32_t)set.drum_tune[tr] + d, -12, 12);
             else if (k == 1u) set.drum_decay[tr] = (uint8_t)clamp((int32_t)set.drum_decay[tr] + d * 5, 25, 200);
@@ -3831,7 +3854,7 @@ static void input(uint32_t now)
             set.patch.osc_meta = (set.patch.osc_meta & ~0x0Fu) | (next_o & 7u) | ((next_o == SF_OSC_SYNC ? 1u : 0u) << 3);
             set_dirty = 1u;
             sync_patch_cfg();
-            show_hud_badge(now, OSC_NAMES[oi], "SYNTH / OSC ENGINE", COL_AMBER, 950u);
+            show_hud_badge(now, OSC_NAMES[next_o % SF_NOSC], "SYNTH / OSC ENGINE", COL_AMBER, 950u);
         }
     }
 
@@ -3981,7 +4004,7 @@ static void input(uint32_t now)
     if ((down >> B_SEL) & 1u) {
         if (ui.page == PAGE_SEQ) {
             ui.sub[PAGE_SEQ] = (uint8_t)((ui.sub[PAGE_SEQ] + 1u) % 4u);
-            show_hud_badge(now, ui.sub[PAGE_SEQ] == 0u ? "DRUM VOX (1/4)" : (ui.sub[PAGE_SEQ] == 1u ? "EUCLID & GRV (2/4)" : (ui.sub[PAGE_SEQ] == 2u ? "DRUM LOOPING (3/4)" : "SIDECHAIN (4/4)")), "", COL_GREEN, 750u);
+            show_hud_badge(now, ui.sub[PAGE_SEQ] == 0u ? "DRUM VOX (1/4)" : (ui.sub[PAGE_SEQ] == 1u ? "EUCLID & GRV (2/4)" : (ui.sub[PAGE_SEQ] == 2u ? "DRUM LOOP (3/4)" : "SIDECHAIN (4/4)")), "", COL_GREEN, 750u);
         } else {
             uint8_t nx = (ui.page != PAGE_SEL) ? 0u : (ui.sub[PAGE_SEL] + 1u);
             cycle_page_btn(now, PAGE_SEL, nx == 1u ? "FILTER MOD (2/2)" : "FILTER ARCH (1/2)", "", nx == 1u ? COL_AMBER : COL_CYAN);
@@ -4059,7 +4082,7 @@ static void input(uint32_t now)
         if (!seq_perf_used && !ui.seq_did_long && !ui.seq_entered_on_down && ui.page == PAGE_SEQ) {
             if ((uint8_t)(ui.sub[PAGE_SEQ] + 1u) < PAGE_SUBS[PAGE_SEQ]) {
                 ui.sub[PAGE_SEQ]++;
-                show_hud_badge(now, ui.sub[PAGE_SEQ] == 1u ? "EUCLID & GRV (2/4)" : (ui.sub[PAGE_SEQ] == 2u ? "DRUM LOOPING (3/4)" : "SIDECHAIN (4/4)"), "", COL_GREEN, 800u);
+                show_hud_badge(now, ui.sub[PAGE_SEQ] == 1u ? "EUCLID & GRV (2/4)" : (ui.sub[PAGE_SEQ] == 2u ? "DRUM LOOP (3/4)" : "SIDECHAIN (4/4)"), "", COL_GREEN, 800u);
             } else {
                 ui.mute_held = 0u; ui.mute_latched = 0u;
                 ui.page = PAGE_HOME; ui.sub[PAGE_HOME] = 0u;
@@ -5515,10 +5538,10 @@ static void draw_top_bar(uint32_t now, float rms)
         pill = "A/B"; pill_bg = COL_AMBER; pill_fg = COL_BG;
     } else if (live_mutes) {
         pill = "MUTE"; pill_bg = COL_RED; pill_fg = C_WHITE;
-    } else if (arp_active && ui.page != PAGE_SEQ) {
+    } else if (arp_active) {
         pill = synth_loop_cnt ? "A+LP" : (set.arp_latch ? "HLD" : "ARP");
         pill_bg = set.arp_latch ? COL_AMBER : COL_GREEN;
-    } else if (prog_active && set.prog_style > 0u && ui.page != PAGE_SEQ) {
+    } else if (prog_active && set.prog_style > 0u) {
         pill = "PRG"; pill_bg = COL_CYAN;
     } else if (synth_loop_cnt > 0u) {
         pill = "LOOP"; pill_bg = COL_GREEN;
@@ -5621,7 +5644,7 @@ static void draw_page_strip(uint32_t now)
             if (sub == 3u) acc = COL_CYAN;
             else if (sub == 2u) acc = COL_AMBER;
         } else if (p == PAGE_SEQ) {
-            text_copy(title, sub == 3u ? "SIDECHAIN (4/4)" : (sub == 2u ? "DRUM LOOPING (3/4)" : (sub == 1u ? "EUCLID & GRV (2/4)" : "DRUM VOX (1/4)")), sizeof(title));
+            text_copy(title, sub == 3u ? "SIDECHAIN (4/4)" : (sub == 2u ? "DRUM LOOP (3/4)" : (sub == 1u ? "EUCLID & GRV (2/4)" : "DRUM VOX (1/4)")), sizeof(title));
             acc = (ui.mute_held || ui.mute_latched) ? COL_RED : (sub == 3u ? COL_AMBER : COL_GREEN);
         } else if (p == PAGE_REC) {
             text_copy(title, "REC LOOPER", sizeof(title));
@@ -7028,7 +7051,8 @@ int app_expect(const char *what, int *got)
         {"turns5", 10}, {"bpm", 11}, {"sub", 12}, {"drum_vol", 13}, {"drum_lvl0", 14},
         {"rec_quant", 15}, {"loop_cnt", 16}, {"palette", 17}, {"drum_loop_bars", 18},
         {"synth_vol", 19}, {"duck_amt", 20}, {"midi_synth_ch", 21}, {"midi_drum_ch", 22},
-        {"voice_mode", 23}, {"at_dest", 24}, {"arp_vol", 25}, {"prog_vol", 26}, {"live_mutes", 27}
+        {"voice_mode", 23}, {"at_dest", 24}, {"arp_vol", 25}, {"prog_vol", 26}, {"live_mutes", 27},
+        {"duck_src", 28}, {"duck_rel", 29}
     };
     for (i = 0; i < sizeof(MAP) / sizeof(MAP[0]); i++) {
         const char *a = what, *b = MAP[i].k;
@@ -7063,6 +7087,8 @@ int app_expect(const char *what, int *got)
             case 25: *got = (int)set.arp_vol; return 1;
             case 26: *got = (int)set.prog_vol; return 1;
             case 27: *got = (int)live_mutes; return 1;
+            case 28: *got = (int)set.duck_src; return 1;
+            case 29: *got = (int)set.duck_rel_ms; return 1;
             }
         }
     }
