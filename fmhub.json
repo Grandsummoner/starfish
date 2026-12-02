@@ -1,3 +1,9 @@
 {
-  "verify": "hub-ca2157f9"
+  "what": "All-in-One Groovebox, Dual-Filter, 288 sounds, Drums, Progression, Gate & Special FXs.",
+  "author": "Grandsummoner",
+  "kinds": ["synth, groove, drums, chords, other"],
+  "play": "https://grandsummoner.github.io/starfish/emu/",
+  "image": "docs/card.png",
+  "color": "#F6DC7B",
+  "sounds": "own"
 }
