@@ -285,7 +285,7 @@ static const char *const CAT_NAMES[10] = {
 };
 static const char *const LFO_NAMES[SF_NLFO_DEST] = {
     "FLT1 CUTOFF", "FLT2 CUTOFF", "RESONANCE", "PITCH", "PANNING", "SPREAD", "AMP LEVEL",
-    "CHORUS", "PHASER", "DELAY", "REVERB", "PW / WT", "OSC2 DETUNE", "FM AMT", "RING MOD", "DRIVE"
+    "SHIMMER", "CLOUD", "DELAY", "REVERB", "PW / WT", "OSC2 DETUNE", "FM AMT", "RING MOD", "DRIVE"
 };
 static const char *const LFO_SHAPES[4] = {"SINE", "TRIANGLE", "SAWTOOTH", "SQUARE"};
 static const char *const THEME_NAMES[8] = {
@@ -320,12 +320,16 @@ static const char *const BT_MODE_DESC[4] = {
 };
 static const char *const OUT_MODE_NAMES[3] = {"AUTO 0dB", "LINE -6dB", "BOOST +3dB"};
 static const char *const KIT_NAMES[SF_DRUM_KITS] = {
-    "TR-808 CLASSIC", "TR-909 CLUB", "CR-78 VINTAGE", "LINNDRUM PCM", "STAR ELECTRO",
-    "HOUSE CHICAGO", "ACOUSTIC JAZZ", "FM PERC DX", "LO-FI DUST", "TRAP / UK BASS"
+    "TRANCE 909", "UPLIFTING 138", "PSYTRANCE", "TECH TRANCE",
+    "ACID 303/909", "PROGRESSIVE", "EUROTRANCE 99", "GOA HYPNOTIC",
+    "HARD TRANCE", "DREAM TRANCE", "IBIZA VOCAL", "FUTURE RAVE",
+    "MELODIC TECH", "CYBER TRANCE", "COSMIC ANALOG", "DARK INDUSTRIAL"
 };
 static const char *const KIT_SUBS[SF_DRUM_KITS] = {
-    "DEEP SUB TR-808", "PUNCHY HOUSE / TECHNO", "BRUSH SNARE & BONGO", "80S GATED STUDIO PCM", "CRISP MODULAR PERC",
-    "WARM 707 / 909 MIX", "WOOD KIT & BRONZE RIDE", "GLASSY 2-OP FM PERC", "12-BIT WARM SAMPLER", "LONG 808 + SHARP HAT"
+    "UPLIFTING CLUB 909", "PUNCHY EUPHORIC 138", "LASER KICK + PSY PERC", "HARD DRIVING CLUB",
+    "TB-ACID + 909 CRUNCH", "DEEP WARM ANJUNA", "90S RAVE + STADIUM CLAP", "TRIBAL + METALLIC HAT",
+    "REVERSE BASS + PUNCH", "SOFT KICK + GLASSY PERC", "SUNSET GROOVE + SHAKER", "BIG ROOM SUB + SNAP",
+    "TIGHT PUNCH + CRISP HAT", "FM METALLIC + ZAP RIM", "VINTAGE 808/909 HYBR", "HEAVY DIST + METALLIC"
 };
 static const char *const DRUM_NAMES[SF_DRUM_VOICES] = {
     "BD", "SD", "CH", "OH", "CP", "TM", "RD", "RS"
@@ -890,8 +894,9 @@ static void make_init_patch(sf_preset_t *p, const char *label)
     p->lfo2_meta = (SF_LFO_PAN) | (1u << 4);
     sf_set_swarm_depth(p, 22u);
     sf_set_swarm_rate(p, 8u);
-    sf_set_fx_chorus(p, 45u);
-    sf_set_fx_phaser_rate(p, 5u);
+    sf_set_fx_shimmer(p, 32u);
+    sf_set_fx_cloud(p, 24u);
+    sf_set_fx_space(p, SF_SPACE_HALL);
     sf_set_fx_del_mix(p, 28u);
     sf_set_fx_del_time(p, 30u);
     sf_set_fx_del_fb(p, 34u);
@@ -1043,7 +1048,7 @@ static void settings_defaults(void)
     mem_zero(&set, (uint32_t)sizeof(set));
     set.magic = SET_MAGIC;
     set.bank = 8u; /* Bank I: STARFISH ORIGINALS */
-    set.prog = 0u; /* Star Phaser Pad */
+    set.prog = 0u; /* Star Shimmer Pad */
     set.octave = 0;
     set.palette = 1u; /* Abyssal Cyan */
     set.voice_mode = 0u; /* POLY */
@@ -1286,9 +1291,9 @@ static void randomize_patch(void)
     p.lfo2_meta = (uint8_t)(SF_LFO_PAN | (1u << 4));
     sf_set_swarm_depth(&p, (uint8_t)(14u + (xorshift32() % 32u)));
     sf_set_swarm_rate(&p, 10u);
-    sf_set_fx_chorus(&p, (uint8_t)(20u + (xorshift32() % 55u)));
-    sf_set_fx_phaser(&p, (uint8_t)(st == SF_RAND_PAD ? 45u : (xorshift32() % 35u)));
-    sf_set_fx_phaser_rate(&p, 6u);
+    sf_set_fx_shimmer(&p, (uint8_t)(st == SF_RAND_PAD ? (28u + (xorshift32() % 42u)) : (xorshift32() % 38u)));
+    sf_set_fx_cloud(&p, (uint8_t)(16u + (xorshift32() % 52u)));
+    sf_set_fx_space(&p, (uint8_t)(xorshift32() % SF_NSPACE));
     sf_set_fx_del_mix(&p, (uint8_t)(18u + (xorshift32() % 38u)));
     sf_set_fx_del_time(&p, 28u);
     sf_set_fx_del_fb(&p, 36u);
@@ -3152,12 +3157,18 @@ static void knob_label_val(uint8_t k, char lbl[16], char val[16], int32_t *pct)
             uint8_t dmx = sf_fx_del_mix(p);
             if (k == 0u) { text_copy(lbl, "DELAY MIX", 16u); int_text(dmx, val); text_cat(val, "%"); *pct = dmx; }
             else if (k == 1u) { uint8_t fb = sf_fx_del_fb(p); text_copy(lbl, "DELAY FB", 16u); int_text(fb, val); text_cat(val, "%"); *pct = ((int32_t)fb * 100) / 95; }
-            else if (k == 2u) { uint8_t prt = sf_fx_phaser_rate(p); text_copy(lbl, "PHASER RATE", 16u); fmt_dec1(prt, "Hz", val); *pct = ((int32_t)prt * 100) / 60; }
+            else if (k == 2u) {
+                static const char *const SPACE_NAMES[SF_NSPACE] = {"PLATE", "HALL", "COSMOS", "ECHOA", "FREEZE"};
+                uint8_t sp = sf_fx_space(p) % SF_NSPACE;
+                text_copy(lbl, "SPACE", 16u);
+                text_copy(val, SPACE_NAMES[sp], 16u);
+                *pct = ((int32_t)sp * 100) / 4;
+            }
             else { uint8_t st = sf_sat_mode(p); text_copy(lbl, "SATURATION", 16u); text_copy(val, SAT_NAMES[st], 16u); *pct = (int32_t)st * 33; }
         } else {
-            uint8_t ch = sf_fx_chorus(p), ph = sf_fx_phaser(p), dt = sf_fx_del_time(p), rv = sf_fx_reverb(p);
-            if (k == 0u) { text_copy(lbl, "CHORUS", 16u); int_text(ch, val); text_cat(val, "%"); *pct = ch; }
-            else if (k == 1u) { text_copy(lbl, "PHASER", 16u); int_text(ph, val); text_cat(val, "%"); *pct = ph; }
+            uint8_t sh = sf_fx_shimmer(p), cl = sf_fx_cloud(p), dt = sf_fx_del_time(p), rv = sf_fx_reverb(p);
+            if (k == 0u) { text_copy(lbl, "SHIMMER", 16u); int_text(sh, val); text_cat(val, "%"); *pct = sh; }
+            else if (k == 1u) { text_copy(lbl, "CLOUD", 16u); int_text(cl, val); text_cat(val, "%"); *pct = cl; }
             else if (k == 2u) {
                 text_copy(lbl, "DELAY", 16u);
                 if (dt > 100u) {
@@ -3437,11 +3448,14 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
         } else if (sub == 1u) {
             if (k == 0u) sf_set_fx_del_mix(p, (uint8_t)clamp((int32_t)sf_fx_del_mix(p) + d * 4, 0, 100));
             else if (k == 1u) sf_set_fx_del_fb(p, (uint8_t)clamp((int32_t)sf_fx_del_fb(p) + d * 4, 0, 95));
-            else if (k == 2u) sf_set_fx_phaser_rate(p, (uint8_t)clamp((int32_t)sf_fx_phaser_rate(p) + d * 2, 1, 60));
+            else if (k == 2u) {
+                uint8_t nsp = (uint8_t)(((uint32_t)sf_fx_space(p) + (d > 0 ? 1u : (SF_NSPACE - 1u))) % SF_NSPACE);
+                sf_set_fx_space(p, nsp);
+            }
             else { uint8_t s = (uint8_t)((sf_sat_mode(p) + (d > 0 ? 1u : 3u)) & 3u); p->f2_type_route = (p->f2_type_route & 0x3Fu) | (s << 6); }
         } else {
-            if (k == 0u) sf_set_fx_chorus(p, (uint8_t)clamp((int32_t)sf_fx_chorus(p) + d * 4, 0, 100));
-            else if (k == 1u) sf_set_fx_phaser(p, (uint8_t)clamp((int32_t)sf_fx_phaser(p) + d * 4, 0, 100));
+            if (k == 0u) sf_set_fx_shimmer(p, (uint8_t)clamp((int32_t)sf_fx_shimmer(p) + d * 4, 0, 100));
+            else if (k == 1u) sf_set_fx_cloud(p, (uint8_t)clamp((int32_t)sf_fx_cloud(p) + d * 4, 0, 100));
             else if (k == 2u) {
                 int32_t cur = (int32_t)sf_fx_del_time(p);
                 uint8_t ndt = (uint8_t)((cur > 100 || (cur >= 98 && d > 0))
@@ -5442,11 +5456,11 @@ static void draw_about_screen(uint32_t now, float rms)
     cv_rect(12, 106, 216, 78, RGB(16, 22, 36));
     draw_rect_outline(12, 106, 216, 78, 1, COL_HAIRLINE);
     draw_centered(116, &FONT_XS, "8-VOICE VA | DUAL FILTERS", COL_TEXT_HI);
-    draw_centered(133, &FONT_XS, "4-ICON FX RACK | 10 DRUM KITS", COL_LABEL);
+    draw_centered(133, &FONT_XS, "4-ICON FX RACK | 16 DRUM KITS", COL_LABEL);
     draw_centered(150, &FONT_XS, "288 ROM PRESETS | 128 BANK X", COL_LABEL);
     draw_centered(167, &FONT_XS, "FOR M-VAVE FM-1 | MPL-2.0", COL_GREEN);
 
-    draw_centered(195, &FONT_XS, "CHORUSY C MAJ9 SHIMMER", COL_PURPLE);
+    draw_centered(195, &FONT_XS, "SHIMMERY C MAJ9 BLOOM", COL_PURPLE);
     draw_centered(216, &FONT_XS, "PRESS ANY KEY OR BUTTON", COL_MUTED);
 }
 
@@ -6088,15 +6102,16 @@ static void draw_center_stage(uint32_t now, float rms)
             if (is_cur) cv_rect(bx, 158, 11, 2, COL_AMBER);
         }
     } else if (p == PAGE_FX) {
-        /* 4 Horizontal Animated FX Icon Boxes inspired by vinish.dev/free-vfx sprites */
-        static const char *const LBL_1[4] = {"CHO", "PHS", "DLY", "REV"};
-        static const char *const LBL_2[4] = {"DMX", "DFB", "PHZ", "SAT"};
+        /* 4 Horizontal Animated FX Icon Boxes for Shimmer / Cloud / Delay / Reverb / Space */
+        static const char *const LBL_1[4] = {"SHM", "CLD", "DLY", "REV"};
+        static const char *const LBL_2[4] = {"DMX", "DFB", "SPC", "SAT"};
+        static const char *const SPACE_SHORT[SF_NSPACE] = {"PLT", "HAL", "CSM", "ECH", "FRZ"};
         static const char *const SAT_SHORT[4] = {"SFT", "TUB", "HRD", "OFF"};
         float t = (float)now * 0.001f;
         uint8_t sat = sf_sat_mode(pr) & 3u;
+        uint8_t sp = sf_fx_space(pr) % SF_NSPACE;
         uint8_t dly_tm = sf_fx_del_time(pr);
         uint8_t dly_mx = sf_fx_del_mix(pr);
-        float ph_hz_vis = fm_clampf((float)sf_fx_phaser_rate(pr) * 0.1f, 0.25f, 1.35f);
         float del_sec = (dly_tm >= 101u && dly_tm <= 106u)
             ? fm_clampf((60.0f / fm_clampf((float)set.bpm, 1.0f, 380.0f)) *
                 (dly_tm == 101u ? 0.25f : dly_tm == 102u ? 0.333f :
@@ -6117,15 +6132,17 @@ static void draw_center_stage(uint32_t now, float rms)
             const char *sub_txt = 0;
 
             if (sub == 0u) {
-                if (i == 0) norm = (float)sf_fx_chorus(pr) * 0.01f;
-                else if (i == 1) norm = (float)sf_fx_phaser(pr) * 0.01f;
+                if (i == 0) norm = (float)sf_fx_shimmer(pr) * 0.01f;
+                else if (i == 1) norm = (float)sf_fx_cloud(pr) * 0.01f;
                 else if (i == 2) norm = (dly_tm > 100u) ? 0.85f : fm_clampf((float)dly_tm * 0.008f, 0.0f, 0.8f);
                 else norm = (float)sf_fx_reverb(pr) * 0.01f;
             } else {
                 if (i == 0) norm = (float)dly_mx * 0.01f;
                 else if (i == 1) norm = (float)sf_fx_del_fb(pr) * (1.0f / 95.0f);
-                else if (i == 2) norm = (float)sf_fx_phaser_rate(pr) * (1.0f / 60.0f);
-                else {
+                else if (i == 2) {
+                    norm = 0.2f + ((float)sp * 0.2f);
+                    sub_txt = SPACE_SHORT[sp];
+                } else {
                     norm = (sat == SF_SAT_OFF) ? 0.0f : (sat == SF_SAT_SOFT) ? 0.35f : (sat == SF_SAT_TUBE) ? 0.70f : 1.0f;
                     sub_txt = SAT_SHORT[sat];
                 }
@@ -6140,21 +6157,29 @@ static void draw_center_stage(uint32_t now, float rms)
 
             if (sub == 0u) {
                 if (i == 0) {
-                    /* CHO: Dual water-ripple wave arcs */
-                    float drift = active ? fm_sinf(t * 1.4f) * (1.2f + norm * 1.8f) : 0.0f;
-                    stroke_arc(cx, cy + 5, 11.0f, FM_PI * 1.18f, FM_PI * 1.82f, 10, dim_ink);
-                    stroke_arc(cx + (int32_t)drift, cy + 1, 8.0f, FM_PI * 1.15f, FM_PI * 1.85f, 9, ink);
-                    stroke_arc(cx - (int32_t)(drift * 0.7f), cy - 3, 4.5f, FM_PI * 1.12f, FM_PI * 1.88f, 7, ink);
+                    /* SHM: +12st Harmonic crystal rays + rising octave diamond */
+                    int32_t ly = active ? (int32_t)((float)(((int32_t)(t * 4.5f)) % 6) * (0.4f + norm * 0.6f)) : 0;
+                    cv_line(cx - 10, cy + 5, cx + 10, cy + 5, dim_ink);
+                    cv_line(cx, cy + 7, cx, cy - 9, dim_ink);
+                    cv_line(cx, cy - 2 - ly, cx + 4, cy + 2 - ly, ink);
+                    cv_line(cx + 4, cy + 2 - ly, cx, cy + 6 - ly, ink);
+                    cv_line(cx, cy + 6 - ly, cx - 4, cy + 2 - ly, ink);
+                    cv_line(cx - 4, cy + 2 - ly, cx, cy - 2 - ly, ink);
                     if (active) {
-                        cv_pset(cx - 5, cy - 9, C_WHITE);
-                        cv_pset(cx + 4, cy - 7, C_WHITE);
+                        cv_pset(cx - 7, cy - 4 - ((ly + 2) % 6), C_WHITE);
+                        cv_pset(cx + 6, cy - 2 - ((ly + 4) % 6), C_WHITE);
                     }
                 } else if (i == 1) {
-                    /* PHS: Force-field energy filament with gliding electric node */
-                    float nx = active ? fm_sinf(t * ph_hz_vis * 1.8f) * (2.5f + norm * 5.0f) : 0.0f;
-                    stroke_quad((float)(cx - 12), (float)(cy - 1), (float)cx + nx * 0.5f, (float)(cy - 8), (float)(cx + 12), (float)(cy - 1), 10, dim_ink);
-                    stroke_quad((float)(cx - 12), (float)(cy - 1), (float)cx - nx * 0.5f, (float)(cy + 6), (float)(cx + 12), (float)(cy - 1), 10, ink);
-                    fill_circle(cx + (int32_t)nx, cy - 1, 2, active ? C_WHITE : COL_DIM);
+                    /* CLD: Alchemy Echoa/Beads stereo cloud cluster + grain motes */
+                    int32_t drift = active ? (int32_t)(fm_sinf(t * 1.25f) * (1.2f + norm * 2.2f)) : 0;
+                    stroke_circle(cx - 5 + (drift / 2), cy + 1, 5, 1, dim_ink);
+                    stroke_circle(cx + 5 - (drift / 2), cy + 1, 5, 1, dim_ink);
+                    stroke_arc(cx, cy - 3, 6.5f, FM_PI * 0.9f, FM_PI * 2.1f, 8, ink);
+                    if (active) {
+                        cv_pset(cx - 8 + drift, cy - 7, C_WHITE);
+                        cv_pset(cx + 7 - drift, cy - 5, C_WHITE);
+                        cv_rect(cx - 1, cy + 6, 2, 1, ink);
+                    }
                 } else if (i == 2) {
                     /* DLY: Staggered comet echo trail diamonds */
                     float ping = (dly_mx > 2u || norm > 0.05f) ? (0.5f + 0.5f * fm_cosf((t / del_sec) * FM_PI)) : 0.0f;
@@ -6203,13 +6228,32 @@ static void draw_center_stage(uint32_t now, float rms)
                         fill_circle(px, py, k == 0 ? 2 : 1, k == 0 ? C_WHITE : ink);
                     }
                 } else if (i == 2) {
-                    /* PHZ: Lightning crest sweep along baseline */
-                    int32_t sx = active ? (int32_t)(fm_sinf(t * ph_hz_vis * 1.9f) * 7.0f) : 0;
-                    cv_line(cx - 12, cy + 4, cx + 12, cy + 4, dim_ink);
-                    cv_line(cx + sx - 5, cy + 4, cx + sx - 1, cy - 3, ink);
-                    cv_line(cx + sx - 1, cy - 3, cx + sx + 2, cy - 1, ink);
-                    cv_line(cx + sx + 2, cy - 1, cx + sx + 5, cy - 8, ink);
-                    cv_rect(cx + sx + 4, cy - 9, 2, 2, active ? C_WHITE : COL_DIM);
+                    /* SPC: 5 TIMEZONE Space Era emblems */
+                    if (sp == SF_SPACE_PLATE) {
+                        int32_t r = (int32_t)(1.5f * fm_sinf(t * 2.2f));
+                        draw_rect_outline(cx - 10, cy - 6, 20, 11, 1, dim_ink);
+                        cv_line(cx - 7, cy - 1 + r, cx + 7, cy - 1 - r, ink);
+                    } else if (sp == SF_SPACE_HALL) {
+                        stroke_arc(cx, cy, 10.0f, FM_PI, FM_TWO_PI, 10, dim_ink);
+                        cv_line(cx - 10, cy, cx - 10, cy + 7, dim_ink);
+                        cv_line(cx + 10, cy, cx + 10, cy + 7, dim_ink);
+                        stroke_arc(cx, cy + 1, 5.0f, FM_PI, FM_TWO_PI, 8, ink);
+                    } else if (sp == SF_SPACE_COSMOS) {
+                        float rot = t * 1.1f;
+                        stroke_arc(cx, cy, 9.5f, 0.0f, FM_TWO_PI, 10, dim_ink);
+                        stroke_circle(cx, cy, 4, 1, ink);
+                        cv_rect(cx + (int32_t)(fm_cosf(rot) * 10.0f) - 1, cy + (int32_t)(fm_sinf(rot) * 4.0f) - 1, 2, 2, C_WHITE);
+                    } else if (sp == SF_SPACE_ECHOA) {
+                        stroke_arc(cx - 6, cy, 10.0f, -0.8f, 0.8f, 8, dim_ink);
+                        stroke_arc(cx - 6, cy, 6.0f, -0.8f, 0.8f, 8, ink);
+                        fill_circle(cx - 6, cy, 2, C_WHITE);
+                    } else {
+                        cv_line(cx - 9, cy, cx + 9, cy, ink);
+                        cv_line(cx, cy - 9, cx, cy + 9, ink);
+                        cv_line(cx - 6, cy - 6, cx + 6, cy + 6, ink);
+                        cv_line(cx - 6, cy + 6, cx + 6, cy - 6, ink);
+                        cv_rect(cx - 1, cy - 1, 3, 3, C_WHITE);
+                    }
                 } else {
                     /* SAT: Stylized flame / ember core (OFF dot, SOFT flame, TUBE core, HARD flare) */
                     float sway = (sat != SF_SAT_OFF && active) ? fm_sinf(t * 2.6f) * 0.9f : 0.0f;

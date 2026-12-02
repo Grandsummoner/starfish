@@ -9,7 +9,7 @@
 #define SF_BANK_I_SIZE 32u
 #define SF_BANK_X_SLOTS 128u
 #define SF_BANK_X_CHUNK 43u
-#define SF_DRUM_KITS 10u
+#define SF_DRUM_KITS 16u
 #define SF_DRUM_VOICES 8u
 
 enum {
@@ -31,10 +31,15 @@ enum {
 
 enum {
     SF_LFO_CUT = 0, SF_LFO_F2 = 1, SF_LFO_RESO = 2, SF_LFO_PITCH = 3,
-    SF_LFO_PAN = 4, SF_LFO_SPREAD = 5, SF_LFO_AMP = 6, SF_LFO_CHORUS = 7,
-    SF_LFO_PHASER = 8, SF_LFO_DELAY = 9, SF_LFO_REVERB = 10,
+    SF_LFO_PAN = 4, SF_LFO_SPREAD = 5, SF_LFO_AMP = 6, SF_LFO_SHIMMER = 7,
+    SF_LFO_CLOUD = 8, SF_LFO_DELAY = 9, SF_LFO_REVERB = 10,
     SF_LFO_PW = 11, SF_LFO_OSC2_DET = 12, SF_LFO_FM = 13,
     SF_LFO_RING = 14, SF_LFO_DRIVE = 15, SF_NLFO_DEST = 16
+};
+
+enum {
+    SF_SPACE_PLATE = 0, SF_SPACE_HALL = 1, SF_SPACE_COSMOS = 2,
+    SF_SPACE_ECHOA = 3, SF_SPACE_FREEZE = 4, SF_NSPACE = 5
 };
 
 typedef struct {
@@ -78,9 +83,9 @@ typedef struct {
     uint8_t swarm_depth;    /* 52: 0..100 */
     uint8_t swarm_rate;     /* 53: 1..80 (x0.05 Hz -> 0.05..4.0Hz) */
     uint8_t glide;          /* 54: 0..85 */
-    uint8_t fx_chorus;      /* 55: 0..100 */
-    uint8_t fx_phaser;      /* 56: 0..100 */
-    uint8_t fx_phaser_rate; /* 57: 1..60 (x0.1 Hz -> 0.1..6.0Hz) */
+    uint8_t fx_shimmer;     /* 55: 0..100 (bit7 = gate_depth_idx bit3) */
+    uint8_t fx_cloud;       /* 56: 0..100 (bit7 = gate_smooth_idx bit0) */
+    uint8_t fx_space;       /* 57: 0..4 (PLATE/HALL/COSMOS/ECHOA/FREEZE, bits6..7 = vel_sens bits0..1) */
     uint8_t fx_del_mix;     /* 58: 0..100 */
     uint8_t fx_del_time;    /* 59: 5..100 (0.05..1.00s) or 101..106 (BPM sync) */
     uint8_t fx_del_fb;      /* 60: 0..95 */
@@ -195,15 +200,15 @@ static inline __attribute__((always_inline)) void sf_set_fx_del_fb(sf_preset_t *
     p->fx_del_fb = (uint8_t)((p->fx_del_fb & 0x80u) | cl);
 }
 
-static inline __attribute__((always_inline)) uint8_t sf_fx_phaser_rate(const sf_preset_t *p)
+static inline __attribute__((always_inline)) uint8_t sf_fx_space(const sf_preset_t *p)
 {
-    uint8_t v = p->fx_phaser_rate & 0x3Fu;
-    return v < 1u ? 1u : (v > 60u ? 60u : v);
+    uint8_t v = p->fx_space & 0x3Fu;
+    return v >= (uint8_t)SF_NSPACE ? (uint8_t)SF_SPACE_PLATE : v;
 }
-static inline __attribute__((always_inline)) void sf_set_fx_phaser_rate(sf_preset_t *p, uint8_t v)
+static inline __attribute__((always_inline)) void sf_set_fx_space(sf_preset_t *p, uint8_t v)
 {
-    uint8_t cl = v < 1u ? 1u : (v > 60u ? 60u : v);
-    p->fx_phaser_rate = (uint8_t)((p->fx_phaser_rate & 0xC0u) | cl);
+    uint8_t cl = v >= (uint8_t)SF_NSPACE ? (uint8_t)(v % (uint8_t)SF_NSPACE) : v;
+    p->fx_space = (uint8_t)((p->fx_space & 0xC0u) | cl);
 }
 
 static inline __attribute__((always_inline)) uint8_t sf_sub_vol(const sf_preset_t *p) { return p->sub_vol & 0x7Fu; }
@@ -255,7 +260,7 @@ static inline __attribute__((always_inline)) void sf_set_f2_env(sf_preset_t *p, 
 /* Packed 5-bit Velocity Sensitivity (0..100% step 5%; ROM 0-bits -> idx 10 -> 50%) */
 static inline __attribute__((always_inline)) uint8_t sf_vel_sens(const sf_preset_t *p)
 {
-    uint8_t raw = (uint8_t)(((p->fx_phaser_rate >> 6) & 3u)
+    uint8_t raw = (uint8_t)(((p->fx_space >> 6) & 3u)
                           | (((p->sub_vol >> 7) & 1u) << 2)
                           | (((p->fm_amt >> 7) & 1u) << 3)
                           | (((p->noise_vol >> 7) & 1u) << 4));
@@ -269,7 +274,7 @@ static inline __attribute__((always_inline)) void sf_set_vel_sens(sf_preset_t *p
     uint8_t idx = (uint8_t)((cl + 2) / 5);
     if (idx > 20u) idx = 20u;
     uint8_t raw = (uint8_t)((idx ^ 10u) & 0x1Fu);
-    p->fx_phaser_rate = (uint8_t)((p->fx_phaser_rate & 0x3Fu) | ((raw & 3u) << 6));
+    p->fx_space       = (uint8_t)((p->fx_space & 0x3Fu)       | ((raw & 3u) << 6));
     p->sub_vol        = (uint8_t)((p->sub_vol & 0x7Fu)        | (((raw >> 2) & 1u) << 7));
     p->fm_amt         = (uint8_t)((p->fm_amt & 0x7Fu)         | (((raw >> 3) & 1u) << 7));
     p->noise_vol      = (uint8_t)((p->noise_vol & 0x7Fu)      | (((raw >> 4) & 1u) << 7));
@@ -324,18 +329,18 @@ static inline __attribute__((always_inline)) void sf_set_swarm_depth(sf_preset_t
     p->swarm_depth = (uint8_t)((p->swarm_depth & 0x80u) | cl);
 }
 
-static inline __attribute__((always_inline)) uint8_t sf_fx_chorus(const sf_preset_t *p) { return p->fx_chorus & 0x7Fu; }
-static inline __attribute__((always_inline)) void sf_set_fx_chorus(sf_preset_t *p, uint8_t v)
+static inline __attribute__((always_inline)) uint8_t sf_fx_shimmer(const sf_preset_t *p) { return p->fx_shimmer & 0x7Fu; }
+static inline __attribute__((always_inline)) void sf_set_fx_shimmer(sf_preset_t *p, uint8_t v)
 {
     uint8_t cl = v > 100u ? 100u : v;
-    p->fx_chorus = (uint8_t)((p->fx_chorus & 0x80u) | cl);
+    p->fx_shimmer = (uint8_t)((p->fx_shimmer & 0x80u) | cl);
 }
 
-static inline __attribute__((always_inline)) uint8_t sf_fx_phaser(const sf_preset_t *p) { return p->fx_phaser & 0x7Fu; }
-static inline __attribute__((always_inline)) void sf_set_fx_phaser(sf_preset_t *p, uint8_t v)
+static inline __attribute__((always_inline)) uint8_t sf_fx_cloud(const sf_preset_t *p) { return p->fx_cloud & 0x7Fu; }
+static inline __attribute__((always_inline)) void sf_set_fx_cloud(sf_preset_t *p, uint8_t v)
 {
     uint8_t cl = v > 100u ? 100u : v;
-    p->fx_phaser = (uint8_t)((p->fx_phaser & 0x80u) | cl);
+    p->fx_cloud = (uint8_t)((p->fx_cloud & 0x80u) | cl);
 }
 
 static inline __attribute__((always_inline)) uint8_t sf_fx_del_mix(const sf_preset_t *p) { return p->fx_del_mix & 0x7Fu; }
@@ -389,7 +394,7 @@ static inline __attribute__((always_inline)) uint8_t sf_gate_depth_idx(const sf_
     uint8_t raw = (uint8_t)(((p->lfo1_depth >> 7) & 1u)
                           | (((p->lfo2_depth >> 7) & 1u) << 1)
                           | (((p->swarm_depth >> 7) & 1u) << 2)
-                          | (((p->fx_chorus >> 7) & 1u) << 3));
+                          | (((p->fx_shimmer >> 7) & 1u) << 3));
     return (uint8_t)((raw ^ 11u) & 0x0Fu);
 }
 static inline __attribute__((always_inline)) uint8_t sf_gate_depth(const sf_preset_t *p)
@@ -404,12 +409,12 @@ static inline __attribute__((always_inline)) void sf_set_gate_depth_idx(sf_prese
     p->lfo1_depth  = (uint8_t)((p->lfo1_depth & 0x7Fu)  | ((raw & 1u) << 7));
     p->lfo2_depth  = (uint8_t)((p->lfo2_depth & 0x7Fu)  | (((raw >> 1) & 1u) << 7));
     p->swarm_depth = (uint8_t)((p->swarm_depth & 0x7Fu) | (((raw >> 2) & 1u) << 7));
-    p->fx_chorus   = (uint8_t)((p->fx_chorus & 0x7Fu)   | (((raw >> 3) & 1u) << 7));
+    p->fx_shimmer  = (uint8_t)((p->fx_shimmer & 0x7Fu)  | (((raw >> 3) & 1u) << 7));
 }
 
 static inline __attribute__((always_inline)) uint8_t sf_gate_smooth_idx(const sf_preset_t *p)
 {
-    uint8_t raw = (uint8_t)(((p->fx_phaser >> 7) & 1u)
+    uint8_t raw = (uint8_t)(((p->fx_cloud >> 7) & 1u)
                           | (((p->fx_del_mix >> 7) & 1u) << 1)
                           | (((p->fx_reverb >> 7) & 1u) << 2));
     return (uint8_t)((raw ^ 3u) & 7u);
@@ -423,7 +428,7 @@ static inline __attribute__((always_inline)) void sf_set_gate_smooth_idx(sf_pres
 {
     int32_t cl = idx < 0 ? 0 : (idx > 7 ? 7 : idx);
     uint8_t raw = (uint8_t)(((uint32_t)cl ^ 3u) & 7u);
-    p->fx_phaser  = (uint8_t)((p->fx_phaser & 0x7Fu)  | ((raw & 1u) << 7));
+    p->fx_cloud   = (uint8_t)((p->fx_cloud & 0x7Fu)   | ((raw & 1u) << 7));
     p->fx_del_mix = (uint8_t)((p->fx_del_mix & 0x7Fu) | (((raw >> 1) & 1u) << 7));
     p->fx_reverb  = (uint8_t)((p->fx_reverb & 0x7Fu)  | (((raw >> 2) & 1u) << 7));
 }

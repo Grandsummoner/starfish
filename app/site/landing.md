@@ -1,6 +1,6 @@
 # STARFISH
 
-STARFISH is an 8-voice virtual analog synthesizer, 10-kit synthesized drum machine, arpeggiator, and multi-FX firmware for the M-VAVE FM-1, built on `fm1-base`.
+STARFISH is an 8-voice virtual analog synthesizer, 16-kit trance drum machine, arpeggiator, and multi-FX firmware for the M-VAVE FM-1, built on `fm1-base`.
 
 ![STARFISH Home screen](manual/img/screen.png "STARFISH on the FM-1 screen")
 

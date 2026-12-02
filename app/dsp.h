@@ -47,7 +47,7 @@ typedef struct {
     uint16_t bpm;              /* 1..380 */
     uint8_t swing;             /* 50..75 (%) */
     uint16_t seq_length;       /* 1..256 */
-    uint8_t drum_kit;          /* 0..9 */
+    uint8_t drum_kit;          /* 0..15 */
     uint8_t synth_vol;         /* 0..100 */
     uint8_t prog_vol;          /* 0..100 */
     uint8_t arp_vol;           /* 0..100 */
