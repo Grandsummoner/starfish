@@ -1,1 +1,6 @@
-"verify": "hub-ca2157f9"
+{
+  "what": "STARFISH is an eight-voice virtual analogue synthesizer and groovebox featuring Hypersaw synthesis, dual multimode filters, an integrated drum system, effects and a 27-key touch sequencer.",
+  "author": "Grandsummoner",
+  "kinds": ["synth", "groove", "drums"],
+  "verify": "hub-ca2157f9"
+}
