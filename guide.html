@@ -520,7 +520,7 @@
     <div class="hero-copy">
       <h1>STARFISH User Guide for M-VAVE FM-1</h1>
       <p class="lead">
-        Interactive manual for the 8-voice virtual-analog synthesizer, 16-kit trance drum sequencer, dual multimode filters, and 288 curated presets running on M-VAVE FM-1 hardware and the web simulator.
+        Interactive manual for the 8-voice virtual-analog synthesizer, 12-kit EDM drum sequencer, dual multimode filters, and 288 curated presets running on M-VAVE FM-1 hardware and the web simulator.
       </p>
       <div class="hero-meta">
         <span>8-Voice VA + Hypersaw</span>
@@ -608,7 +608,7 @@
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="tab-btn active" id="modeSynthBtn">Synth Mode</button>
           <button type="button" class="tab-btn" id="modeSeqBtn">SEQ Drum Mode</button>
-          <button type="button" class="sub-btn" id="kitNextBtn">Kit: TRANCE 909</button>
+          <button type="button" class="sub-btn" id="kitNextBtn">Kit: EDM BIG ROOM</button>
         </div>
         <span class="mono" id="seqStatus" style="font-size:12.5px;color:var(--muted);"></span>
       </div>
@@ -650,9 +650,9 @@
         <h3 style="margin:0 0 12px;font-size:18px;">Audio &amp; MIDI Routing (GLO 4/4 &amp; REC)</h3>
         <ul class="clean-list">
           <li><strong>USB Audio Independence:</strong> The physical speaker/headphone amplifier level is controlled on <code>GLO 4/4 → K4 (OUT LEVEL)</code> (`AUTO 0dB`, `LINE -6dB`, `BOOST +3dB`) while USB Audio stays at full 44.1 kHz studio line level.</li>
-          <li><strong>USB Synth + Drum Mix:</strong> <code>HOME 3/3</code> balances global <code>SYNTH LVL</code>, <code>KICK DUCK</code> (sidechain compression depth), <code>DUCK SRC</code> (any of the 8 drum voices <code>BD..RS</code>), and <code>DRM LVL</code>.</li>
-          <li><strong>Bluetooth MIDI (REC / GLO+HOME):</strong> Hold <code>GLO + HOME</code> to open the BLE scan/connect list for wireless keyboards or computers; toggle BT radio and routing (`PC + KYBD`, `KYBD HOST`, `PC DEVICE`, `OFF`) on <code>GLO 4/4 → K3</code>.</li>
-          <li><strong>Hardware Combos &amp; Easter Eggs:</strong> Press <code>OCT- + OCT+</code> together for the <strong>STARFISH About App</strong> page &amp; Chorusy Cmaj9 shimmer; hold <code>HOME + SEL</code> for A/B Patch Compare; press <code>HOME + SAVE</code> (or hold <code>HOME</code> 0.45s) for <strong>Live Memory Lock</strong> and 1-tap <code>SAVE</code> snap-back; hold <code>GLO + ARP</code> for Disco Starfish; hold <code>ARP + OCT+/-</code> for Arp Latch; hold <code>REC + Knob/SELECT</code> to adjust Synth Recording Bars (1–16).</li>
+          <li><strong>USB Synth + Drum Mix:</strong> <code>HOME 3/3</code> balances global <code>SYNTH LVL</code>, <code>PROG LVL</code>, <code>ARP LVL</code>, and <code>DRM LVL</code>, while <code>SEQ 4/4 (SIDECHAIN)</code> configures <code>DUCK AMT</code>, <code>DUCK SRC</code> (any of the 8 drum voices <code>BD..RS</code>), <code>DUCK REL</code> (<code>60–480ms</code>), and <code>DRM BUS</code>.</li>
+          <li><strong>Bluetooth MIDI (GLO+HOME):</strong> Hold <code>GLO + HOME</code> to open the BLE scan/connect list for wireless keyboards or computers; toggle BT radio and routing (`PC + KYBD`, `KYBD HOST`, `PC DEVICE`, `OFF`) on <code>GLO 4/4 → K3</code>.</li>
+          <li><strong>Hardware Combos &amp; Easter Eggs:</strong> Press <code>OCT- + OCT+</code> together for the <strong>STARFISH About App</strong> page &amp; Chorusy Cmaj9 shimmer; hold <code>HOME + SEL</code> for A/B Patch Compare; press <code>HOME + SAVE</code> (or hold <code>HOME</code> 0.45s) for <strong>Live Memory Lock</strong> and 1-tap <code>SAVE</code> snap-back; hold <code>GLO + ARP</code> for Disco Starfish; hold <code>ARP + OCT+/-</code> for Arp Latch; tap <code>REC</code> for the <strong>REC LOOPER</strong> (`K1: REC BARS`, `K2: REC SYNC`, `K3: COUNT-IN`, `K4: METRO`).</li>
           <li><strong>SEQ Live Fills &amp; Transitions:</strong> While playing, hold <code>SEQ + Black Keys 1–8</code> (<code>C#..F#2</code>) for <code>1/32</code> multi-track drum rolls, <code>SEQ + Black Key 9</code> (<code>G#2</code>) for a Riser build, and <code>SEQ + Black Key 10</code> (<code>A#2</code>) for a Wash transition.</li>
           <li><strong>Channel Assignment:</strong> <code>GLO 4/4</code> sets Synth RX/TX MIDI channel (K1: OMNI / 1–16) and Drum MIDI channel (K2: OFF / 1–16).</li>
         </ul>
@@ -727,12 +727,12 @@
         },
         {
           title: "GLOBAL MIX (3/3)",
-          sub: "Global synth level, sidechain ducking & drum bus balance",
-          note: "Global settings apply across every patch and persist automatically.",
+          sub: "Global synth, progression, arpeggiator & drum bus mixer",
+          note: "Global mixer levels apply across every patch and persist automatically.",
           knobs: [
-            { name: "SYNTH LVL", min: 0, max: 100, val: 85, unit: "%", fmt: v => `${v}%`, desc: "Master synthesizer output bus level relative to drums." },
-            { name: "KICK DUCK", min: 0, max: 100, val: 38, unit: "%", fmt: v => `${v}%`, desc: "Sidechain compression ducking amount applied to synth voices on drum hits." },
-            { name: "DUCK SRC", min: 0, max: 7, val: 0, unit: "", fmt: v => ["BD","SD","CH","OH","CP","TM","RD","RS"][v], desc: "Drum voice triggering sidechain pumping (BD Kick through RS Rimshot)." },
+            { name: "SYNTH LVL", min: 0, max: 100, val: 85, unit: "%", fmt: v => `${v}%`, desc: "Master live synthesizer voice bus level." },
+            { name: "PROG LVL", min: 0, max: 100, val: 80, unit: "%", fmt: v => `${v}%`, desc: "Dedicated chord progression engine output level." },
+            { name: "ARP LVL", min: 0, max: 100, val: 85, unit: "%", fmt: v => `${v}%`, desc: "Dedicated arpeggiator bus level." },
             { name: "DRM LVL", min: 0, max: 100, val: 82, unit: "%", fmt: v => `${v}%`, desc: "Master drum sequencer output level." }
           ]
         }
@@ -743,10 +743,10 @@
         {
           title: "FX RACK MIX (1/3)",
           sub: "Horizontal 4-box FX rack: +12st Shimmer · Stereo Cloud · Delay · Reverb",
-          note: "Shimmer adds post-gate +12st octave bloom, Cloud weaves Alchemy Echoa/Beads diffuse stereo grains, and Delay/Reverb add spacious tempo tails. Press FX again for pages 2/3 & 3/3.",
+          note: "Shimmer adds post-gate +12st octave bloom, Cloud weaves diffuse stereo granular ambience, and Delay/Reverb add spacious tempo tails. Press FX again for pages 2/3 & 3/3.",
           knobs: [
             { name: "SHIMMER", min: 0, max: 100, val: 48, unit: "%", fmt: v => `${v}%`, desc: "Post-gate +12st octave shimmer send blended back into the space bus." },
-            { name: "CLOUD", min: 0, max: 100, val: 35, unit: "%", fmt: v => `${v}%`, desc: "Alchemy Echoa/Beads-inspired multi-tap diffuse stereo cloud send." },
+            { name: "CLOUD", min: 0, max: 100, val: 35, unit: "%", fmt: v => `${v}%`, desc: "Multi-tap diffuse stereo ambient cloud send." },
             { name: "DELAY", min: 0, max: 100, val: 65, unit: "", fmt: v => v > 78 ? ["1/16","1/8T","1/8","1/8D","1/4","1/4D"][Math.min(5, Math.floor((v-79)/4))] : `${(0.05 + (v/78)*0.75).toFixed(2)}s`, desc: "Delay time in seconds or BPM-synced subdivisions (comet echo trail diamonds)." },
             { name: "REVERB", min: 0, max: 100, val: 42, unit: "%", fmt: v => `${v}%`, desc: "Stereo Schroeder diffuser reverb mix and bloom (magic aura orb & embers)." }
           ]
@@ -754,11 +754,11 @@
         {
           title: "DLY MIX & SPACE (2/3)",
           sub: "Horizontal 4-box FX rack: Delay Mix · Delay Feedback · Space Era · Saturation",
-          note: "Knob 3 selects one of 5 TIMEZONE Space Eras (PLATE, HALL, COSMOS, ECHOA, FREEZE) shaping pre-delay, damping, and infinite freeze sustain.",
+          note: "Knob 3 selects one of 5 Space Eras (PLATE, HALL, COSMOS, ARENA, FREEZE) shaping pre-delay, damping, and infinite freeze sustain.",
           knobs: [
             { name: "DLY MIX", min: 0, max: 100, val: 45, unit: "%", fmt: v => `${v}%`, desc: "Stereo ping-pong delay wet/dry blend (twin energy beam splitter)." },
             { name: "DLY FB", min: 0, max: 95, val: 38, unit: "%", fmt: v => `${v}%`, desc: "Delay regeneration feedback up to 95% (spiral portal vortex sparks)." },
-            { name: "SPACE", min: 0, max: 4, val: 1, unit: "", fmt: v => ["PLATE","HALL","COSMOS","ECHOA","FREEZE"][v], desc: "TIMEZONE-inspired reverb Space Era (PLT, HAL, CSM, ECH, FRZ)." },
+            { name: "SPACE", min: 0, max: 4, val: 1, unit: "", fmt: v => ["PLATE","HALL","COSMOS","ARENA","FREEZE"][v], desc: "Reverb Space Era character (PLT, HAL, CSM, ARN, FRZ)." },
             { name: "SAT TYPE", min: 0, max: 3, val: 1, unit: "", fmt: v => ["SOFT","TUBE","HARD","OFF"][v], desc: "Selects Soft Clip, Warm Tube, Hard Drive, or Bypass saturation (flame/ember core)." }
           ]
         },
@@ -941,9 +941,9 @@
     SEQ: {
       subs: [
         {
-          title: "DRUM VOICE (1/3)",
-          sub: "Per-track drum synthesis shaping (BD, SD, CH, OH, CP, TM, RD, RS)",
-          note: "Turn SELECT in SEQ mode or tap top black capsule keys 1–8 to choose a drum voice; PRESETS selects Kit; ALGORITHM selects Drum Bus DSP.",
+          title: "DRUM VOX (1/4)",
+          sub: "Per-track drum synthesis shaping across 12 EDM kits (BD, SD, CH, OH, CP, TM, RD, RS)",
+          note: "Turn SELECT in SEQ mode or tap top black capsule keys 1–8 to choose a drum voice; PRESETS cycles the 12 EDM Drum Kits; ALGORITHM cycles Drum Bus DSP.",
           knobs: [
             { name: "TUNE", min: -12, max: 12, val: 0, unit: "st", fmt: v => `${v >= 0 ? "+" : ""}${v}st`, desc: "Drum voice pitch offset (-12 to +12 semitones)." },
             { name: "DECAY", min: 25, max: 200, val: 100, unit: "%", fmt: v => `${v}%`, desc: "Envelope tail decay multiplier (25% to 200%)." },
@@ -952,7 +952,7 @@
           ]
         },
         {
-          title: "EUCLID & GRV (2/3)",
+          title: "EUCLID & GRV (2/4)",
           sub: "Euclidean pattern generator, rotation, swing & 12 instant groove presets",
           note: "Global Swing lives cleanly here once; K4 loads 12 preset drum grooves without clearing custom edits unintentionally.",
           knobs: [
@@ -963,14 +963,25 @@
           ]
         },
         {
-          title: "LOOP & BARS (3/3)",
-          sub: "Bar view selector, independent drum loop length, synth rec bars & quantize",
-          note: "REC BARS sets synth loop length (1–16 bars) and SYNC SEQ drum length. Shortcut: hold REC + turn any knob (K1–K4) or SELECT from any Synth page.",
+          title: "DRUM LOOP (3/4)",
+          sub: "Drum bar view, independent drum loop length, bar follow & turnaround auto-fills",
+          note: "Synth recording settings (REC BARS, REC SYNC, COUNT-IN, METRO) live on the dedicated REC LOOPER screen.",
           knobs: [
             { name: "VIEW BAR", min: 1, max: 4, val: 1, unit: "", fmt: v => `BAR ${v}`, desc: "Selects which 16-step page (BAR 1..4) is shown on the OLED and white keys." },
-            { name: "DRM LOOP", min: 0, max: 4, val: 0, unit: "", fmt: v => ["1 BAR","2 BAR","3 BAR","4 BAR","SYNC SEQ"][v], desc: "Drum pattern length (1–4 bars independent, or locked to REC BARS)." },
-            { name: "REC BARS", min: 1, max: 16, val: 1, unit: "", fmt: v => `${v} BAR`, desc: "Synth loop recording length (1 to 16 bars). Shortcut: Hold REC + Knob/SELECT." },
-            { name: "REC SYNC", min: 0, max: 1, val: 1, unit: "", fmt: v => v?"QUANT":"FREE", desc: "Quantizes synth loop recording to 16th/bar timing or free unquantized." }
+            { name: "DRM LOOP", min: 0, max: 4, val: 0, unit: "", fmt: v => ["1 BAR","2 BAR","3 BAR","4 BAR","SYNC SEQ"][v], desc: "Drum pattern length (1–4 bars independent, or locked to Synth Loop length)." },
+            { name: "BAR VIEW", min: 0, max: 1, val: 0, unit: "", fmt: v => v ? "PINNED" : "FOLLOW", desc: "Auto-follows playback bar on the LEDs or stays pinned to VIEW BAR." },
+            { name: "AUTO FILL", min: 0, max: 3, val: 0, unit: "", fmt: v => ["OFF","LAST BAR","EVERY 4B","EVERY 8B"][v], desc: "Automatic turnaround drum fills on phrase boundaries." }
+          ]
+        },
+        {
+          title: "SIDECHAIN (4/4)",
+          sub: "Sidechain ducking depth, trigger source, release time & drum bus processor",
+          note: "K4 selects one of 6 Drum Bus mastering flavors; sidechain pumping works across Synth, Prog, and Arp buses.",
+          knobs: [
+            { name: "DUCK AMT", min: 0, max: 100, val: 38, unit: "%", fmt: v => `${v}%`, desc: "Sidechain compression depth applied to synth voices on trigger hits." },
+            { name: "DUCK SRC", min: 0, max: 7, val: 0, unit: "", fmt: v => ["BD","SD","CH","OH","CP","TM","RD","RS"][v], desc: "Drum voice triggering sidechain pumping (BD Kick through RS Rimshot)." },
+            { name: "DUCK REL", min: 60, max: 480, val: 180, unit: "ms", fmt: v => `${v}ms`, desc: "Sidechain envelope recovery time (60 ms tight to 480 ms deep pump)." },
+            { name: "DRM BUS", min: 0, max: 5, val: 0, unit: "", fmt: v => ["CLEAN PCM","WARM CONSOLE","PUNCH COMP","SUB BASS +","CLUB ROOM","FM SPARKLE"][v], desc: "6 drum bus tone & dynamics presets." }
           ]
         }
       ]
@@ -1290,7 +1301,7 @@
       ctx.fillStyle = "#e2e8f0"; ctx.font = "700 10px monospace";
       ctx.fillText("8-VOICE VA · DUAL FILTERS", W / 2, 125);
       ctx.fillStyle = "#94a3b8";
-      ctx.fillText("4-ICON FX RACK · 16 DRUM KITS", W / 2, 143);
+      ctx.fillText("4-ICON FX RACK · 12 DRUM KITS", W / 2, 143);
       ctx.fillText("288 ROM PRESETS · 128 BANK X", W / 2, 161);
       ctx.fillStyle = "#34d399";
       ctx.fillText("FOR M-VAVE FM-1 · MPL-2.0", W / 2, 177);
@@ -1455,7 +1466,7 @@
             ctx.fillRect(cx + 6, cy - 2 - ((lift + 4) % 6), 1.5, 1.5);
           }
         } else if (curSub === 0 && i === 1) {
-          // CLD: Alchemy Echoa/Beads stereo cloud cluster + grain motes
+          // CLD: Diffuse stereo cloud cluster + grain motes
           const drift = active ? Math.sin(t * 1.25) * (1.2 + norm * 2.2) : 0;
           ctx.strokeStyle = dimInk; ctx.lineWidth = 1.2;
           ctx.beginPath(); ctx.arc(cx - 5 + drift * 0.4, cy + 1, 5.5, 0, Math.PI * 2); ctx.stroke();
@@ -1516,7 +1527,7 @@
             ctx.beginPath(); ctx.arc(cx + Math.cos(ang) * 9, cy - 1 + Math.sin(ang) * 9, pk === 0 ? 1.8 : 1.1, 0, Math.PI * 2); ctx.fill();
           }
         } else if (curSub === 1 && i === 2) {
-          // SPC: 5 TIMEZONE Space Era emblems
+          // SPC: 5 Space Era emblems
           ctx.strokeStyle = ink; ctx.lineWidth = 1.2;
           if (k.val === 0) {
             const r = 1.2 * Math.sin(t * 2.2);
@@ -1566,7 +1577,7 @@
         ctx.font = "800 9.5px monospace";
         ctx.textAlign = "center";
         const boxLbl = curSub === 1
-          ? (i === 0 ? "DMX" : i === 1 ? "DFB" : i === 2 ? ["PLT","HAL","CSM","ECH","FRZ"][k.val] : ["SFT","TUB","HRD","OFF"][k.val])
+          ? (i === 0 ? "DMX" : i === 1 ? "DFB" : i === 2 ? ["PLT","HAL","CSM","ARN","FRZ"][k.val] : ["SFT","TUB","HRD","OFF"][k.val])
           : (i === 0 ? "SHM" : i === 1 ? "CLD" : i === 2 ? "DLY" : "REV");
         ctx.fillText(boxLbl, cx, by + 50);
         ctx.fillStyle = "#1e293b";
@@ -1715,10 +1726,9 @@
   // Interactive 27-Key Map
   const DRUM_VOICES = ["BD", "SD", "CH", "OH", "CP", "TM", "RD", "RS"];
   const DRUM_KITS = [
-    "TRANCE 909", "UPLIFTING 138", "PSYTRANCE", "TECH TRANCE",
-    "ACID 303/909", "PROGRESSIVE", "EUROTRANCE 99", "GOA HYPNOTIC",
-    "HARD TRANCE", "DREAM TRANCE", "IBIZA VOCAL", "FUTURE RAVE",
-    "MELODIC TECH", "CYBER TRANCE", "COSMIC ANALOG", "DARK INDUSTRIAL"
+    "EDM BIG ROOM", "TRANCE 909", "HOUSE CLASSIC", "TECHNO DRIVING",
+    "FUTURE RAVE", "PSYTRANCE", "PROGRESSIVE", "ACID 303/909",
+    "MELODIC TECH", "DUBSTEP / BASS", "HARDSTYLE", "DNB / BREAK"
   ];
   const WHITE_NOTES = ["C", "D", "E", "F", "G", "A", "B", "C2", "D2", "E2", "F2", "G2", "A2", "B2", "C3", "D3"];
   const BLACK_LAYOUT = [

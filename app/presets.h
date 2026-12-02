@@ -9,7 +9,7 @@
 #define SF_BANK_I_SIZE 32u
 #define SF_BANK_X_SLOTS 128u
 #define SF_BANK_X_CHUNK 43u
-#define SF_DRUM_KITS 16u
+#define SF_DRUM_KITS 12u
 #define SF_DRUM_VOICES 8u
 
 enum {
@@ -39,7 +39,7 @@ enum {
 
 enum {
     SF_SPACE_PLATE = 0, SF_SPACE_HALL = 1, SF_SPACE_COSMOS = 2,
-    SF_SPACE_ECHOA = 3, SF_SPACE_FREEZE = 4, SF_NSPACE = 5
+    SF_SPACE_ARENA = 3, SF_SPACE_FREEZE = 4, SF_NSPACE = 5
 };
 
 typedef struct {
@@ -85,7 +85,7 @@ typedef struct {
     uint8_t glide;          /* 54: 0..85 */
     uint8_t fx_shimmer;     /* 55: 0..100 (bit7 = gate_depth_idx bit3) */
     uint8_t fx_cloud;       /* 56: 0..100 (bit7 = gate_smooth_idx bit0) */
-    uint8_t fx_space;       /* 57: 0..4 (PLATE/HALL/COSMOS/ECHOA/FREEZE, bits6..7 = vel_sens bits0..1) */
+    uint8_t fx_space;       /* 57: 0..4 (PLATE/HALL/COSMOS/ARENA/FREEZE, bits6..7 = vel_sens bits0..1) */
     uint8_t fx_del_mix;     /* 58: 0..100 */
     uint8_t fx_del_time;    /* 59: 5..100 (0.05..1.00s) or 101..106 (BPM sync) */
     uint8_t fx_del_fb;      /* 60: 0..95 */

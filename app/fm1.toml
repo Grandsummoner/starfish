@@ -16,12 +16,12 @@ usb_audio_first = true
 usb_iad = true
 
 # Website and firmware hub metadata (docs/FIRMWARE-JSON.md)
-tagline = "8-voice VA synth, 16-kit trance drum machine, arp and dual LFOs for FM-1"
+tagline = "8-voice VA synth, 12-kit EDM drum machine, arp and dual LFOs for FM-1"
 repo = "https://github.com/starfish-fm1/starfish"
 licence = "MPL-2.0"
 credits = "Includes 288 curated presets across Banks A-I plus 128 Bank X user slots."
 author = "Starfish Project"
-description = "STARFISH turns the M-VAVE FM-1 into an 8-voice virtual analog synthesizer with dual multimode filters, 16 synthesized trance drum kits, 64-step drum & 256-event synth sequencer, arpeggiator, chord memory, dual LFO modulation, Shimmer/Cloud/5-Space stereo FX, and 288 curated presets across Banks A-I plus 128 flash user slots in Bank X."
+description = "STARFISH turns the M-VAVE FM-1 into an 8-voice virtual analog synthesizer with dual multimode filters, 12 synthesized EDM drum kits, 64-step drum & 256-event synth sequencer, arpeggiator, chord memory, dual LFO modulation, Shimmer/Cloud/5-Space stereo FX, and 288 curated presets across Banks A-I plus 128 flash user slots in Bank X."
 tags = ["synth", "drum-machine", "groovebox", "sequencer"]
 install = "https://starfish-fm1.github.io/starfish/install/"
 site = "https://starfish-fm1.github.io/starfish/"

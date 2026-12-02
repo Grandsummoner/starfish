@@ -58,7 +58,7 @@ typedef struct {
     uint16_t bpm;                       /* 1..380 */
     uint8_t swing;                      /* 50..75 (%) */
     uint16_t seq_length;                /* 1..256 (synth up to 16 bars) */
-    uint8_t drum_kit;                   /* 0..9 */
+    uint8_t drum_kit;                   /* 0..11 */
     uint8_t synth_vol;                  /* 0..100 */
     uint8_t arp_vol;                    /* 0..100 */
     uint8_t drum_vol;                   /* 0..100 */
@@ -320,16 +320,14 @@ static const char *const BT_MODE_DESC[4] = {
 };
 static const char *const OUT_MODE_NAMES[3] = {"AUTO 0dB", "LINE -6dB", "BOOST +3dB"};
 static const char *const KIT_NAMES[SF_DRUM_KITS] = {
-    "TRANCE 909", "UPLIFTING 138", "PSYTRANCE", "TECH TRANCE",
-    "ACID 303/909", "PROGRESSIVE", "EUROTRANCE 99", "GOA HYPNOTIC",
-    "HARD TRANCE", "DREAM TRANCE", "IBIZA VOCAL", "FUTURE RAVE",
-    "MELODIC TECH", "CYBER TRANCE", "COSMIC ANALOG", "DARK INDUSTRIAL"
+    "EDM BIG ROOM", "TRANCE 909", "HOUSE CLASSIC", "TECHNO DRIVING",
+    "FUTURE RAVE", "PSYTRANCE", "PROGRESSIVE", "ACID 303/909",
+    "MELODIC TECH", "DUBSTEP / BASS", "HARDSTYLE", "DNB / BREAK"
 };
 static const char *const KIT_SUBS[SF_DRUM_KITS] = {
-    "UPLIFTING CLUB 909", "PUNCHY EUPHORIC 138", "LASER KICK + PSY PERC", "HARD DRIVING CLUB",
-    "TB-ACID + 909 CRUNCH", "DEEP WARM ANJUNA", "90S RAVE + STADIUM CLAP", "TRIBAL + METALLIC HAT",
-    "REVERSE BASS + PUNCH", "SOFT KICK + GLASSY PERC", "SUNSET GROOVE + SHAKER", "BIG ROOM SUB + SNAP",
-    "TIGHT PUNCH + CRISP HAT", "FM METALLIC + ZAP RIM", "VINTAGE 808/909 HYBR", "HEAVY DIST + METALLIC"
+    "FESTIVAL SUB + CLAP", "UPLIFTING CLUB 909", "CHICAGO 909 GROOVE", "WAREHOUSE PUNCH + PERC",
+    "MAINSTAGE SUB + SNAP", "LASER KICK + PSY PERC", "DEEP WARM MELODIC", "TB-ACID + 909 CRUNCH",
+    "TIGHT PUNCH + CRISP HAT", "HEAVY SUB + CRACK SNARE", "CRUNCH KICK + RAVE CLAP", "SNAPPY BREAK + TIGHT SUB"
 };
 static const char *const DRUM_NAMES[SF_DRUM_VOICES] = {
     "BD", "SD", "CH", "OH", "CP", "TM", "RD", "RS"
@@ -3158,7 +3156,7 @@ static void knob_label_val(uint8_t k, char lbl[16], char val[16], int32_t *pct)
             if (k == 0u) { text_copy(lbl, "DELAY MIX", 16u); int_text(dmx, val); text_cat(val, "%"); *pct = dmx; }
             else if (k == 1u) { uint8_t fb = sf_fx_del_fb(p); text_copy(lbl, "DELAY FB", 16u); int_text(fb, val); text_cat(val, "%"); *pct = ((int32_t)fb * 100) / 95; }
             else if (k == 2u) {
-                static const char *const SPACE_NAMES[SF_NSPACE] = {"PLATE", "HALL", "COSMOS", "ECHOA", "FREEZE"};
+                static const char *const SPACE_NAMES[SF_NSPACE] = {"PLATE", "HALL", "COSMOS", "ARENA", "FREEZE"};
                 uint8_t sp = sf_fx_space(p) % SF_NSPACE;
                 text_copy(lbl, "SPACE", 16u);
                 text_copy(val, SPACE_NAMES[sp], 16u);
@@ -5456,7 +5454,7 @@ static void draw_about_screen(uint32_t now, float rms)
     cv_rect(12, 106, 216, 78, RGB(16, 22, 36));
     draw_rect_outline(12, 106, 216, 78, 1, COL_HAIRLINE);
     draw_centered(116, &FONT_XS, "8-VOICE VA | DUAL FILTERS", COL_TEXT_HI);
-    draw_centered(133, &FONT_XS, "4-ICON FX RACK | 16 DRUM KITS", COL_LABEL);
+    draw_centered(133, &FONT_XS, "4-ICON FX RACK | 12 DRUM KITS", COL_LABEL);
     draw_centered(150, &FONT_XS, "288 ROM PRESETS | 128 BANK X", COL_LABEL);
     draw_centered(167, &FONT_XS, "FOR M-VAVE FM-1 | MPL-2.0", COL_GREEN);
 
@@ -6105,7 +6103,7 @@ static void draw_center_stage(uint32_t now, float rms)
         /* 4 Horizontal Animated FX Icon Boxes for Shimmer / Cloud / Delay / Reverb / Space */
         static const char *const LBL_1[4] = {"SHM", "CLD", "DLY", "REV"};
         static const char *const LBL_2[4] = {"DMX", "DFB", "SPC", "SAT"};
-        static const char *const SPACE_SHORT[SF_NSPACE] = {"PLT", "HAL", "CSM", "ECH", "FRZ"};
+        static const char *const SPACE_SHORT[SF_NSPACE] = {"PLT", "HAL", "CSM", "ARN", "FRZ"};
         static const char *const SAT_SHORT[4] = {"SFT", "TUB", "HRD", "OFF"};
         float t = (float)now * 0.001f;
         uint8_t sat = sf_sat_mode(pr) & 3u;
@@ -6170,7 +6168,7 @@ static void draw_center_stage(uint32_t now, float rms)
                         cv_pset(cx + 6, cy - 2 - ((ly + 4) % 6), C_WHITE);
                     }
                 } else if (i == 1) {
-                    /* CLD: Alchemy Echoa/Beads stereo cloud cluster + grain motes */
+                    /* CLD: Diffuse stereo cloud cluster + grain motes */
                     int32_t drift = active ? (int32_t)(fm_sinf(t * 1.25f) * (1.2f + norm * 2.2f)) : 0;
                     stroke_circle(cx - 5 + (drift / 2), cy + 1, 5, 1, dim_ink);
                     stroke_circle(cx + 5 - (drift / 2), cy + 1, 5, 1, dim_ink);
@@ -6228,7 +6226,7 @@ static void draw_center_stage(uint32_t now, float rms)
                         fill_circle(px, py, k == 0 ? 2 : 1, k == 0 ? C_WHITE : ink);
                     }
                 } else if (i == 2) {
-                    /* SPC: 5 TIMEZONE Space Era emblems */
+                    /* SPC: 5 Space Era emblems */
                     if (sp == SF_SPACE_PLATE) {
                         int32_t r = (int32_t)(1.5f * fm_sinf(t * 2.2f));
                         draw_rect_outline(cx - 10, cy - 6, 20, 11, 1, dim_ink);
@@ -6243,7 +6241,7 @@ static void draw_center_stage(uint32_t now, float rms)
                         stroke_arc(cx, cy, 9.5f, 0.0f, FM_TWO_PI, 10, dim_ink);
                         stroke_circle(cx, cy, 4, 1, ink);
                         cv_rect(cx + (int32_t)(fm_cosf(rot) * 10.0f) - 1, cy + (int32_t)(fm_sinf(rot) * 4.0f) - 1, 2, 2, C_WHITE);
-                    } else if (sp == SF_SPACE_ECHOA) {
+                    } else if (sp == SF_SPACE_ARENA) {
                         stroke_arc(cx - 6, cy, 10.0f, -0.8f, 0.8f, 8, dim_ink);
                         stroke_arc(cx - 6, cy, 6.0f, -0.8f, 0.8f, 8, ink);
                         fill_circle(cx - 6, cy, 2, C_WHITE);
