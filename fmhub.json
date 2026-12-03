@@ -1,8 +1,8 @@
 {
- "what": "A synth firmware for sound design: 18 engines (FM, VA, wavetable, phase distortion, physical modelling, formant, sampler, drums), 28 effects, 4 tracks at once, arpeggiator, sequencer and MIDI learn. Installs and updates from the browser.",
- "author": "Mike Johnson Beats",
+ "what": "All-in-One Magic Box.",
+ "author": "Grandsummoner",
  "kinds": "synth",
- "play": "https://ogsynth.cc/emulator/",
- "image": "fmhub-og-synth.jpg",
+ "play": "https://grandsummoner.github.io/starfish/emu/",
+ "image": "docs/card.jpg",
  "verify": "hub-ca2157f9"
 }
