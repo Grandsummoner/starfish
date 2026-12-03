@@ -5,5 +5,6 @@
   "play": "https://grandsummoner.github.io/starfish/emu/",
   "image": "docs/card.png",
   "color": "#F6DC7B",
-  "sounds": "own"
+  "sounds": "own",
+  "verify": "hub-ca2157f9"
 }
