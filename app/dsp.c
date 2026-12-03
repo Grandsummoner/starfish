@@ -104,7 +104,7 @@ static inline __attribute__((always_inline)) float sf_soft_clip(float x)
     return x * (1.0f - 0.14814815f * x * x);
 }
 
-/* Smooth C1 rational tanh saturator for final output limiting */
+/* Smooth C1 rational tanh saturator & transparent soft-ceiling limiter */
 static inline __attribute__((always_inline)) float sf_fast_tanh(float x)
 {
     float x2;
@@ -112,6 +112,14 @@ static inline __attribute__((always_inline)) float sf_fast_tanh(float x)
     if (x <= -3.0f) return -1.0f;
     x2 = x * x;
     return (x * (27.0f + x2)) / (27.0f + 9.0f * x2);
+}
+
+static inline __attribute__((always_inline)) float sf_limit_ceil(float x)
+{
+    float ax = sf_fabs(x);
+    if (ax <= 0.84f) return x;
+    float y = 0.84f + sf_fast_tanh((ax - 0.84f) * 3.0f) * 0.14f;
+    return x < 0.0f ? -y : y;
 }
 
 static uint32_t rng_state = 0x13572468u;
@@ -308,6 +316,8 @@ static struct {
     float del_out_cur_l, del_out_cur_r;
     uint8_t del_tick;
     float shim_lp_l, shim_lp_r;
+    float shim_lp2_l, shim_lp2_r;
+    float shim_hpf_xl, shim_hpf_yl, shim_hpf_xr, shim_hpf_yr;
     float cloud_lp_l, cloud_lp_r, cloud_hpf_x, cloud_hpf_y;
     float rev_clp[4];
     float rev_hpf_x[4], rev_hpf_y[4];
@@ -341,7 +351,8 @@ static struct {
     float gate_ph, gate_env;
     float riser_ph, riser_env;
     float wash_env, wash_lp_l, wash_lp_r;
-    float spk_env;
+    float spk_env, comp_gain;
+    float spk_lp_l, spk_lp_r;
     float shim_mix_cur, cloud_mix_cur, del_mix_cur, rev_mix_cur;
 } dsp;
 
@@ -416,6 +427,8 @@ void sf_dsp_init(sf_engine_cfg_t *cfg)
     dsp.cloud_ph = 0.0f;
     dsp.shim_wr = 0u;
     dsp.shim_lp_l = dsp.shim_lp_r = 0.0f;
+    dsp.shim_lp2_l = dsp.shim_lp2_r = 0.0f;
+    dsp.shim_hpf_xl = dsp.shim_hpf_yl = dsp.shim_hpf_xr = dsp.shim_hpf_yr = 0.0f;
     dsp.cloud_lp_l = dsp.cloud_lp_r = dsp.cloud_hpf_x = dsp.cloud_hpf_y = 0.0f;
     dsp.rev_pre_i = 0u;
     dsp.rev_mod_ph = 0.0f;
@@ -477,6 +490,8 @@ void sf_dsp_init(sf_engine_cfg_t *cfg)
     dsp.wash_env = 0.0f;
     dsp.wash_lp_l = dsp.wash_lp_r = 0.0f;
     dsp.spk_env = 0.0f;
+    dsp.comp_gain = 1.0f;
+    dsp.spk_lp_l = dsp.spk_lp_r = 0.0f;
     dsp.shim_mix_cur = -1.0f;
     dsp.cloud_mix_cur = -1.0f;
     dsp.del_mix_cur = -1.0f;
@@ -497,6 +512,15 @@ void sf_dsp_gate_sync(uint32_t total_steps)
     uint32_t ph32 = (total_steps * (uint32_t)NUM[gr]) & 31u;
     uint32_t f = plat_lock();
     dsp.gate_ph = (float)ph32 * (1.0f / 32.0f);
+    plat_unlock(f);
+}
+
+void sf_dsp_gate_reset(void)
+{
+    uint32_t f = plat_lock();
+    dsp.gate_ph = 0.0f;
+    dsp.gate_env = 1.0f;
+    dsp.vis.gate_step = 0u;
     plat_unlock(f);
 }
 
@@ -585,6 +609,8 @@ void sf_dsp_panic(void)
     dsp.wash_env = 0.0f;
     dsp.wash_lp_l = dsp.wash_lp_r = 0.0f;
     dsp.spk_env = 0.0f;
+    dsp.comp_gain = 1.0f;
+    dsp.spk_lp_l = dsp.spk_lp_r = 0.0f;
     dsp.vis.gate_step = 0u;
     plat_unlock(f);
 }
@@ -1452,9 +1478,9 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     dsp.mod_wheel_cur += (dsp.mod_wheel_targ - dsp.mod_wheel_cur) * 0.25f;
     /* Adaptive CPU load shedding when recorded synth loop + ARP + drums run together */
     uint32_t busy_load = active_cnt + drum_cnt;
-    uint8_t lite_hyper = (busy_load >= 4u) ? 1u : 0u;
-    uint8_t ultra_lite = (busy_load >= 6u || (active_cnt >= 4u && drum_cnt >= 1u)) ? 1u : 0u;
-    uint8_t skip_blep = (active_cnt >= 4u || (active_cnt >= 3u && drum_cnt >= 2u)) ? 1u : 0u;
+    uint8_t lite_hyper = (busy_load >= 5u) ? 1u : 0u;
+    uint8_t ultra_lite = (busy_load >= 7u || (active_cnt >= 5u && drum_cnt >= 2u)) ? 1u : 0u;
+    uint8_t skip_blep = (busy_load >= 9u || active_cnt >= 7u) ? 1u : 0u;
     float rel_floor = (busy_load >= 5u) ? 0.012f : 0.0022f;
     uint32_t vis_age = 0u;
     int32_t vis_v = -1;
@@ -1538,9 +1564,12 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         float vel_g = (vel_amp_min + (1.0f - vel_amp_min) * vel_norm) * 0.145f * norm_gain * trem * at_amp * src_g;
         if (vc->vel_g_cur < 0.0f)
             vc->vel_g_cur = vel_g;
-        float vpan = sf_clamp((((float)(v & 3u) - 1.5f) * 0.22f * spread * uni_pan_norm) + mod_pan * 0.5f, -0.82f, 0.82f);
-        float pan_l = 0.707f * (1.0f - vpan);
-        float pan_r = 0.707f * (1.0f + vpan);
+        float pan_mod_scale = (cfg->hp_plugged == 0u) ? 0.16f : 0.45f;
+        float pan_spr_scale = (cfg->hp_plugged == 0u) ? 0.10f : 0.22f;
+        float vpan = sf_clamp((((float)(v & 3u) - 1.5f) * pan_spr_scale * spread * uni_pan_norm) + mod_pan * pan_mod_scale, -0.82f, 0.82f);
+        float pan_u = (vpan + 1.0f) * 0.125f;
+        float pan_l = sf_ram_sin_turns(0.25f - pan_u);
+        float pan_r = sf_ram_sin_turns(pan_u);
 
         float det = 0.005f + 0.020f * spread;
         float dth0 = dt1 * (1.0f - det), dth1 = dt1 * (1.0f + det);
@@ -1636,12 +1665,17 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             }
 
             vc->phase2 = fast_wrap01(vc->phase2 + dt2 + fm_amt * 0.02f * o1);
-            if (osc_mode == SF_OSC_PULSE)
+            if (osc_mode == SF_OSC_PULSE) {
                 o2 = vc->phase2 < pw ? 1.0f : -1.0f;
-            else if (osc_mode == SF_OSC_TRI)
+                if (!skip_blep) {
+                    o2 += polyblep(vc->phase2, dt2);
+                    o2 -= polyblep(fast_wrap01(vc->phase2 + (1.0f - pw)), dt2);
+                }
+            } else if (osc_mode == SF_OSC_TRI) {
                 o2 = 1.0f - 4.0f * sf_fabs(vc->phase2 - 0.5f);
-            else
+            } else {
                 o2 = 2.0f * vc->phase2 - 1.0f - (skip_blep ? 0.0f : polyblep(vc->phase2, dt2));
+            }
 
             vc->phase_sub = fast_wrap01(vc->phase_sub + dt_sub);
             sub = (sub_wave == 1u) ? sf_ram_sin_turns(vc->phase_sub)
@@ -1782,23 +1816,23 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float del_swing   = ((l1d == SF_LFO_DELAY   ? (float)sf_lfo1_depth(p) : 0.0f) + (l2d == SF_LFO_DELAY   ? (float)sf_lfo2_depth(p) : 0.0f)) * 0.0016f;
     float rev_swing   = ((l1d == SF_LFO_REVERB  ? (float)sf_lfo1_depth(p) : 0.0f) + (l2d == SF_LFO_REVERB  ? (float)sf_lfo2_depth(p) : 0.0f)) * 0.0016f;
 
-    float base_shim  = (float)sf_fx_shimmer(p) * 0.0052f;
-    float base_cloud = (float)sf_fx_cloud(p) * ((space_era == SF_SPACE_ARENA) ? 0.0060f : 0.0052f);
+    float base_shim  = (float)sf_fx_shimmer(p) * 0.0040f;
+    float base_cloud = (float)sf_fx_cloud(p) * ((space_era == SF_SPACE_ARENA) ? 0.0058f : 0.0050f);
     float base_del   = (float)sf_fx_del_mix(p) * 0.0072f;
     float base_rev   = (float)sf_fx_reverb(p) * 0.0072f;
     uint8_t del_lfo_on = (l1d == SF_LFO_DELAY || l2d == SF_LFO_DELAY) ? 1u : 0u;
     uint8_t rev_lfo_on = (l1d == SF_LFO_REVERB || l2d == SF_LFO_REVERB) ? 1u : 0u;
 
     float shim_targ = sf_clamp(base_shim - sf_clamp(shim_swing * 0.42f, 0.0f, 0.14f)
-        + (l1d == SF_LFO_SHIMMER ? lfo1 * 0.14f : 0.0f) + (l2d == SF_LFO_SHIMMER ? lfo2 * 0.10f : 0.0f), 0.0f, 0.56f);
+        + (l1d == SF_LFO_SHIMMER ? lfo1 * 0.14f : 0.0f) + (l2d == SF_LFO_SHIMMER ? lfo2 * 0.10f : 0.0f), 0.0f, 0.52f);
     float cloud_targ = sf_clamp(base_cloud - sf_clamp(cloud_swing * 0.42f, 0.0f, 0.15f)
-        + (l1d == SF_LFO_CLOUD ? lfo1 * 0.15f : 0.0f) + (l2d == SF_LFO_CLOUD ? lfo2 * 0.11f : 0.0f), 0.0f, 0.62f);
+        + (l1d == SF_LFO_CLOUD ? lfo1 * 0.15f : 0.0f) + (l2d == SF_LFO_CLOUD ? lfo2 * 0.11f : 0.0f), 0.0f, 0.60f);
     float del_fb = sf_clamp((float)sf_fx_del_fb(p) * 0.01f, 0.0f, 0.80f);
     float del_targ = sf_clamp(base_del - sf_clamp(del_swing * 0.55f, 0.0f, 0.18f)
         + (l1d == SF_LFO_DELAY ? lfo1 * 0.16f : 0.0f) + (l2d == SF_LFO_DELAY ? lfo2 * 0.12f : 0.0f), 0.0f, 0.58f);
     float era_del_rev = (space_era == SF_SPACE_ARENA) ? 0.24f : (space_era == SF_SPACE_COSMOS || space_era == SF_SPACE_FREEZE) ? 0.20f : 0.14f;
     float del_rev_feed_g = del_lfo_on ? (era_del_rev * 0.55f) : era_del_rev;
-    float shim_rev_send = (space_era == SF_SPACE_FREEZE) ? 0.62f : (space_era == SF_SPACE_COSMOS) ? 0.58f : (space_era == SF_SPACE_ARENA) ? 0.42f : (space_era == SF_SPACE_HALL) ? 0.30f : 0.16f;
+    float shim_rev_send = (space_era == SF_SPACE_FREEZE) ? 0.44f : (space_era == SF_SPACE_COSMOS) ? 0.40f : (space_era == SF_SPACE_ARENA) ? 0.30f : (space_era == SF_SPACE_HALL) ? 0.22f : 0.12f;
     float cloud_rev_send = (space_era == SF_SPACE_ARENA) ? 0.38f : (space_era == SF_SPACE_FREEZE) ? 0.34f : (space_era == SF_SPACE_COSMOS) ? 0.30f : 0.22f;
     float del_sec = 0.30f;
     uint8_t del_t = sf_fx_del_time(p);
@@ -1861,12 +1895,19 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         uint32_t ci;
         for (ci = 0u; ci < SHIM_LEN; ci++) shim_buf[ci] = 0;
         dsp.shim_lp_l = dsp.shim_lp_r = 0.0f;
+        dsp.shim_lp2_l = dsp.shim_lp2_r = 0.0f;
+        dsp.shim_hpf_xl = dsp.shim_hpf_yl = dsp.shim_hpf_xr = dsp.shim_hpf_yr = 0.0f;
         dsp.cloud_lp_l = dsp.cloud_lp_r = dsp.cloud_hpf_x = dsp.cloud_hpf_y = 0.0f;
         dsp.shim_energy = 0.0f;
         dsp.cloud_energy = 0.0f;
         dsp.shim_cleared = 1u;
     } else {
-        if (!do_shim) { dsp.shim_energy = 0.0f; dsp.shim_lp_l = dsp.shim_lp_r = 0.0f; }
+        if (!do_shim) {
+            dsp.shim_energy = 0.0f;
+            dsp.shim_lp_l = dsp.shim_lp_r = 0.0f;
+            dsp.shim_lp2_l = dsp.shim_lp2_r = 0.0f;
+            dsp.shim_hpf_xl = dsp.shim_hpf_yl = dsp.shim_hpf_xr = dsp.shim_hpf_yr = 0.0f;
+        }
         if (!do_cloud) { dsp.cloud_energy = 0.0f; dsp.cloud_lp_l = dsp.cloud_lp_r = 0.0f; }
     }
     if (!do_del && dsp.del_clr_rem > 0u) {
@@ -1967,23 +2008,32 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 
             if (do_shim) {
                 float ph_a = dsp.shim_ph;
+                float ta = 1.0f - sf_fabs(2.0f * ph_a - 1.0f);
+                float wa = ta * ta * (3.0f - 2.0f * ta);
+                float wb = 1.0f - wa;
                 float ph_b = fast_wrap01(ph_a + 0.5f);
-                float wa = 1.0f - sf_fabs(2.0f * ph_a - 1.0f);
-                float wb = 1.0f - sf_fabs(2.0f * ph_b - 1.0f);
-                uint32_t da = 16u + (uint32_t)((1.0f - ph_a) * 1024.0f);
-                uint32_t db = 16u + (uint32_t)((1.0f - ph_b) * 1024.0f);
+                uint32_t da = 16u + (uint32_t)((1.0f - ph_a) * 1920.0f);
+                uint32_t db = 16u + (uint32_t)((1.0f - ph_b) * 1920.0f);
                 float sa = (float)shim_buf[(dsp.shim_wr - da) & (SHIM_LEN - 1u)] * (1.0f / 8192.0f);
                 float sb = (float)shim_buf[(dsp.shim_wr - db) & (SHIM_LEN - 1u)] * (1.0f / 8192.0f);
                 float sh_raw = sa * wa + sb * wb;
-                float sh_r_raw = (float)shim_buf[(dsp.shim_wr - ((da + 37u) & 1023u)) & (SHIM_LEN - 1u)] * (1.0f / 8192.0f) * wa
-                               + (float)shim_buf[(dsp.shim_wr - ((db + 37u) & 1023u)) & (SHIM_LEN - 1u)] * (1.0f / 8192.0f) * wb;
-                dsp.shim_lp_l = sf_flush(dsp.shim_lp_l + (sh_raw - dsp.shim_lp_l) * 0.42f);
-                dsp.shim_lp_r = sf_flush(dsp.shim_lp_r + (sh_r_raw - dsp.shim_lp_r) * 0.42f);
-                dsp.shim_ph = fast_wrap01(dsp.shim_ph + (1.0f / 1024.0f));
-                shim_peak += sf_fabs(dsp.shim_lp_l) + sf_fabs(dsp.shim_lp_r);
-                xl += dsp.shim_lp_l * dsp.shim_mix_cur * 0.50f;
-                xr += dsp.shim_lp_r * dsp.shim_mix_cur * 0.50f;
-                fx_rev_feed += (dsp.shim_lp_l + dsp.shim_lp_r) * 0.5f * dsp.shim_mix_cur * shim_rev_send;
+                float sh_r_raw = (float)shim_buf[(dsp.shim_wr - (da + 41u)) & (SHIM_LEN - 1u)] * (1.0f / 8192.0f) * wa
+                               + (float)shim_buf[(dsp.shim_wr - (db + 41u)) & (SHIM_LEN - 1u)] * (1.0f / 8192.0f) * wb;
+                float hp_l = sf_flush((sh_raw - dsp.shim_hpf_xl) + 0.955f * dsp.shim_hpf_yl);
+                dsp.shim_hpf_xl = sh_raw;
+                dsp.shim_hpf_yl = hp_l;
+                float hp_r = sf_flush((sh_r_raw - dsp.shim_hpf_xr) + 0.955f * dsp.shim_hpf_yr);
+                dsp.shim_hpf_xr = sh_r_raw;
+                dsp.shim_hpf_yr = hp_r;
+                dsp.shim_lp_l = sf_flush(dsp.shim_lp_l + (hp_l - dsp.shim_lp_l) * 0.24f);
+                dsp.shim_lp_r = sf_flush(dsp.shim_lp_r + (hp_r - dsp.shim_lp_r) * 0.24f);
+                dsp.shim_lp2_l = sf_flush(dsp.shim_lp2_l + (dsp.shim_lp_l - dsp.shim_lp2_l) * 0.30f);
+                dsp.shim_lp2_r = sf_flush(dsp.shim_lp2_r + (dsp.shim_lp_r - dsp.shim_lp2_r) * 0.30f);
+                dsp.shim_ph = fast_wrap01(dsp.shim_ph + (1.0f / 1920.0f));
+                shim_peak += sf_fabs(dsp.shim_lp2_l) + sf_fabs(dsp.shim_lp2_r);
+                xl += dsp.shim_lp2_l * dsp.shim_mix_cur * 0.36f;
+                xr += dsp.shim_lp2_r * dsp.shim_mix_cur * 0.36f;
+                fx_rev_feed += (dsp.shim_lp2_l + dsp.shim_lp2_r) * 0.5f * dsp.shim_mix_cur * shim_rev_send;
             }
 
             if (do_cloud) {
@@ -2001,8 +2051,8 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 float t5 = (float)shim_buf[(dsp.shim_wr - (1631u + m_opp)) & (SHIM_LEN - 1u)] * (1.0f / 8192.0f);
                 float cl_raw = (t0 + t1 * 0.85f + t2 * 0.72f - t4 * 0.35f) * 0.42f;
                 float cr_raw = (t3 + t4 * 0.85f + t5 * 0.72f - t1 * 0.35f) * 0.42f;
-                dsp.cloud_lp_l = sf_flush(dsp.cloud_lp_l + (cl_raw - dsp.cloud_lp_l) * 0.50f);
-                dsp.cloud_lp_r = sf_flush(dsp.cloud_lp_r + (cr_raw - dsp.cloud_lp_r) * 0.50f);
+                dsp.cloud_lp_l = sf_flush(dsp.cloud_lp_l + (cl_raw - dsp.cloud_lp_l) * 0.44f);
+                dsp.cloud_lp_r = sf_flush(dsp.cloud_lp_r + (cr_raw - dsp.cloud_lp_r) * 0.44f);
                 cloud_peak += sf_fabs(dsp.cloud_lp_l) + sf_fabs(dsp.cloud_lp_r);
                 xl += dsp.cloud_lp_l * dsp.cloud_mix_cur * 0.50f;
                 xr += dsp.cloud_lp_r * dsp.cloud_mix_cur * 0.50f;
@@ -2193,22 +2243,31 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             dsp.dc2_yl = hl;
             dsp.dc2_xr = h1r;
             dsp.dc2_yr = hr;
+            /* Mono-safe speaker blend + gentle high-shelf warmth to tame tiny speaker harshness */
+            float m_spk = (hl + hr) * 0.56f;
+            dsp.spk_lp_l = sf_flush(dsp.spk_lp_l + (m_spk - dsp.spk_lp_l) * 0.46f);
+            float spk_warm = m_spk * 0.32f + dsp.spk_lp_l * 0.68f;
+            hl = spk_warm;
+            hr = spk_warm;
         }
 
         dsp.master_now += (master_target - dsp.master_now) * 0.005f;
         float out_trim = (cfg->audio_out_mode == 1u) ? (cfg->hp_plugged == 0u ? 0.48f : 0.50f)
-                       : (cfg->audio_out_mode == 2u) ? (cfg->hp_plugged == 0u ? 1.15f : 1.38f)
-                       : (cfg->hp_plugged == 0u ? 0.68f : 1.0f);
+                       : (cfg->audio_out_mode == 2u) ? (cfg->hp_plugged == 0u ? 1.05f : 1.32f)
+                       : (cfg->hp_plugged == 0u ? 0.66f : 1.0f);
         float tl = hl * out_trim;
         float tr = hr * out_trim;
+        /* Master bus compressor: ~3.5 ms transient catch, smooth ~160 ms release */
         float al = sf_fabs(tl), ar = sf_fabs(tr);
         float pk = al > ar ? al : ar;
-        if (pk > dsp.spk_env) dsp.spk_env += (pk - dsp.spk_env) * 0.18f;
-        else dsp.spk_env = sf_flush(dsp.spk_env * 0.9994f);
-        float agc_th = (cfg->hp_plugged == 0u) ? 0.56f : 0.72f;
-        float agc = (dsp.spk_env > agc_th) ? (agc_th / (agc_th + (dsp.spk_env - agc_th) * 1.25f)) : 1.0f;
-        float sl = sf_fast_tanh(tl * agc);
-        float sr = sf_fast_tanh(tr * agc);
+        if (pk > dsp.spk_env) dsp.spk_env += (pk - dsp.spk_env) * 0.0065f;
+        else dsp.spk_env = sf_flush(dsp.spk_env * 0.99986f);
+        float comp_th = (cfg->hp_plugged == 0u) ? 0.44f : 0.58f;
+        float comp_targ = (dsp.spk_env > comp_th) ? ((comp_th + (dsp.spk_env - comp_th) * 0.25f) / dsp.spk_env) : 1.0f;
+        dsp.comp_gain += (comp_targ - dsp.comp_gain) * 0.035f;
+        /* Transparent safety ceiling limiter: linear below 0.84, smooth soft-clip only on peaks */
+        float sl = sf_limit_ceil(tl * dsp.comp_gain);
+        float sr = sf_limit_ceil(tr * dsp.comp_gain);
         float mono_out = (sl + sr) * 0.5f;
         sum_sq += mono_out * mono_out;
         if ((i & 1u) == 0u) {

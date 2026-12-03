@@ -809,51 +809,46 @@ static void send_midi_note_off(uint8_t note);
 static void load_preset(uint8_t bank, uint8_t prog)
 {
     static const uint8_t PRESET_ARP_RATE_MAP[4] = {2u, 5u, 7u, 8u};
-    uint8_t keep_arp = arp_active;
-    uint8_t keep_latch = set.arp_latch;
-    uint8_t keep_gate = sf_gate_shape(&set.patch);
-    uint8_t keep_gd = sf_gate_depth_idx(&set.patch);
-    uint8_t keep_gs = sf_gate_smooth_idx(&set.patch);
-    uint8_t keep_gr = sf_gate_rate(&set.patch);
+    uint32_t i_clr;
+    int8_t off_arp;
+    uint32_t f_clr;
     sf_dsp_all_notes_off();
+    sf_dsp_gate_reset();
+    f_clr = plat_lock();
+    off_arp = arp_cur_note;
+    for (i_clr = 0u; i_clr < NKEYS; i_clr++) arp_latch_buf[i_clr] = 0u;
+    for (i_clr = 0u; i_clr < 4u; i_clr++) arp_midi_latch_mask[i_clr] = 0u;
+    arp_order_cnt = 0u;
+    arp_cur_note = -1;
+    arp_pos = 0u;
+    arp_tick_us = 0u;
+    arp_grid_step = 0u;
+    arp_sync_armed = 0u;
+    arp_walk_idx = 0u;
+    arp_rot_ms = 0u;
+    arp_rot_offset = 0u;
+    plat_unlock(f_clr);
+    if (off_arp >= 0) send_midi_note_off((uint8_t)off_arp);
+
     set.bank = bank % 10u;
     set.prog = (uint8_t)(prog % bank_len(set.bank));
     mem_copy(&set.patch, get_preset_ptr(set.bank, set.prog), (uint32_t)sizeof(sf_preset_t));
-    if (keep_gate > 0u) {
-        sf_set_gate_shape(&set.patch, keep_gate);
-        sf_set_gate_depth_idx(&set.patch, (int32_t)keep_gd);
-        sf_set_gate_smooth_idx(&set.patch, (int32_t)keep_gs);
-        sf_set_gate_rate(&set.patch, keep_gr);
-    }
     mem_copy(&patch_baseline, &set.patch, (uint32_t)sizeof(sf_preset_t));
     cur_patch_gain_db = (int8_t)clamp((int32_t)set.preset_gain_db[preset_flat_idx(set.bank, set.prog)], -12, 12);
     patch_compare_ab = 0u;
     record_recent_preset(set.bank, set.prog);
-    if (keep_arp || keep_latch) {
-        arp_active = 1u;
-        set.arp_latch = keep_latch;
-    } else {
-        set.arp_mode = sf_arp_mode(&set.patch);
-        set.arp_rate = PRESET_ARP_RATE_MAP[sf_arp_rate(&set.patch) & 3u];
-        set.arp_octs = sf_arp_octs(&set.patch);
-        arp_active = sf_arp_on(&set.patch);
-        set.arp_latch = sf_arp_latch(&set.patch);
-    }
+
+    set.arp_mode = sf_arp_mode(&set.patch);
+    set.arp_rate = PRESET_ARP_RATE_MAP[sf_arp_rate(&set.patch) & 3u];
+    set.arp_octs = sf_arp_octs(&set.patch);
+    arp_active = sf_arp_on(&set.patch);
+    set.arp_latch = sf_arp_latch(&set.patch);
     if (arp_active || set.arp_latch) {
+        arp_active = 1u;
         prog_active = 0u;
         prog_held_cnt = 0u;
         prog_held_rem_steps = 0u;
         prog_free_rem_us = 0u;
-    } else {
-        uint32_t i_clr;
-        int8_t off_arp = arp_cur_note;
-        uint32_t f_clr = plat_lock();
-        for (i_clr = 0u; i_clr < NKEYS; i_clr++) arp_latch_buf[i_clr] = 0u;
-        for (i_clr = 0u; i_clr < 4u; i_clr++) arp_midi_latch_mask[i_clr] = 0u;
-        arp_order_cnt = 0u;
-        arp_cur_note = -1;
-        plat_unlock(f_clr);
-        if (off_arp >= 0) send_midi_note_off((uint8_t)off_arp);
     }
     set_dirty = 0u;
     unsaved_random = 0u;
@@ -1346,13 +1341,18 @@ static void save_to_current_slot(void)
 static void revert_to_factory(uint8_t init_mode)
 {
     if (init_mode) {
+        arp_clear_holds(1u, 1u);
         sf_dsp_all_notes_off();
+        sf_dsp_gate_reset();
         make_init_patch(&set.patch, "STARFISH INIT");
         cur_patch_gain_db = 0;
         set.preset_gain_db[preset_flat_idx(set.bank, set.prog)] = 0;
+        set.arp_mode = SF_ARP_UPDN;
+        set.arp_rate = 5u;
+        set.arp_octs = 1u;
         unsaved_random = 0u;
         set_dirty = 1u;
-        sync_patch_cfg();
+        sync_engine_cfg();
         save_settings_to_store();
     } else if (set.bank == 9u) {
         uint32_t ci = set.prog / SF_BANK_X_CHUNK;
