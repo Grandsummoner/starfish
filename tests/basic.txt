@@ -3,8 +3,8 @@
 wait 600
 shot boot.png
 
-# Verify default Bank I (index 8) + Program 0 on fresh boot
-expect bank 8
+# Verify default Bank A (index 0) + Program 0 on fresh boot
+expect bank 0
 expect prog 0
 expect octave 0
 

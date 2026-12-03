@@ -15,5 +15,6 @@ STARFISH turns the M-VAVE FM-1 into an 8-voice VA synth + 8-track EDM drum seque
 - **ARP**: Short press opens `ARP 1/3–3/3` (`ARP SETUP`, `ARP GROOVE`, `PROGRESSIONS`); hold `0.42 s` to toggle ARP + Latch (or Progressions on `ARP 3/3`). `ARP` and `PROGRESSIONS` are mutually exclusive.
 - **SEQ**: Opens `SEQ 1/4–4/4` (`DRUM VOX`, `EUCLID & GRV`, `DRUM LOOP`, `SIDECHAIN`). Top black keys `0–7` select drum voices (`BD..RS`); bottom 16 white keys toggle steps `1–16`; extreme top-right black key toggles Mute (hold `0.6 s` to Clear).
 - **GLO**: Cycles Scale/Root/Chord/Tempo (`1/4`), Theme/Voice/Poly/AT (`2/4`), Randomizer (`3/4`), and MIDI & BT I/O (`4/4`). Hold `GLO + HOME` to scan Bluetooth MIDI devices.
-- **SAVE**: Press once to choose `SAVE TO BANK X`, `INIT PATCH`, or `RANDOMIZE`; press `SAVE` again to execute.
+- **SAVE**: Press once to save to Bank X (hold `1.5 s` to Reset); press `HOME + SAVE` once (`MEMORISED`) and again (`RECALLED`) for quick live snap-back while preserving latched ARP. Hold `HOME + Black Keys 1–4` for live `SYNTH / ARP / PROG / DRUMS` mutes.
 - **REC**: Opens the **REC LOOPER** (`REC BARS`, `REC SYNC`, `COUNT-IN`, `METRO`) and starts recording; press `REC` again to stop, or hold `1.5 s` to clear loops.
+- **USB Screen Mirroring**: Built with `mirror = true` + `APP_REDRAW` (`fm1-mirror` / `fm1-base` USB-MIDI screen & LED mirror protocol) and `audio_aside` / `audio_ahead` DMA buffering for spike-free playback while mirroring.

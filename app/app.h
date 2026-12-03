@@ -13,6 +13,8 @@
 #define APP_TICK
 #define APP_SPLASH
 #define APP_RESTART
+#define APP_REDRAW
+#define MR_SEGW 60u
 #define APP_FONT_CACHE 6144u
 #define APP_BLE_AT_BOOT (!starfish_ble_off())
 
@@ -33,6 +35,7 @@ void app_panic(void);
 void app_tick(void);
 void app_ui_init(void);
 void app_frame(void);
+void app_redraw(void);
 void app_input_only(void);
 void app_say(const char *a, const char *b);
 

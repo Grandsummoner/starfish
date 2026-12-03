@@ -803,6 +803,9 @@ static void mark_drum_mix_dirty(uint32_t now)
     drum_edit_ms = now;
 }
 
+static void send_midi_note_on(uint8_t note, uint8_t vel);
+static void send_midi_note_off(uint8_t note);
+
 static void load_preset(uint8_t bank, uint8_t prog)
 {
     static const uint8_t PRESET_ARP_RATE_MAP[4] = {2u, 5u, 7u, 8u};
@@ -843,12 +846,14 @@ static void load_preset(uint8_t bank, uint8_t prog)
         prog_free_rem_us = 0u;
     } else {
         uint32_t i_clr;
+        int8_t off_arp = arp_cur_note;
         uint32_t f_clr = plat_lock();
         for (i_clr = 0u; i_clr < NKEYS; i_clr++) arp_latch_buf[i_clr] = 0u;
         for (i_clr = 0u; i_clr < 4u; i_clr++) arp_midi_latch_mask[i_clr] = 0u;
         arp_order_cnt = 0u;
         arp_cur_note = -1;
         plat_unlock(f_clr);
+        if (off_arp >= 0) send_midi_note_off((uint8_t)off_arp);
     }
     set_dirty = 0u;
     unsaved_random = 0u;
@@ -1045,8 +1050,8 @@ static void settings_defaults(void)
 {
     mem_zero(&set, (uint32_t)sizeof(set));
     set.magic = SET_MAGIC;
-    set.bank = 8u; /* Bank I: STARFISH ORIGINALS */
-    set.prog = 0u; /* Star Shimmer Pad */
+    set.bank = 0u; /* Bank A: Default */
+    set.prog = 0u;
     set.octave = 0;
     set.palette = 1u; /* Abyssal Cyan */
     set.voice_mode = 0u; /* POLY */
@@ -1113,10 +1118,10 @@ static void load_all_from_store(int allow_ble_start)
     }
     if (plat_store_load(OBJ_SETTINGS, &set, (uint32_t)sizeof(set)) != (int)sizeof(set) || set.magic != SET_MAGIC) {
         settings_defaults();
-        load_preset(8u, 0u);
+        load_preset(0u, 0u);
     } else {
         uint8_t valid_rp = 0u;
-        if (set.bank >= 10u) set.bank = 8u;
+        if (set.bank >= 10u) set.bank = 0u;
         set.prog = (uint8_t)(set.prog % bank_len(set.bank));
         set.octave = (int8_t)clamp(set.octave, -2, 2);
         if (set.palette > 7u) set.palette = 1u;
@@ -1170,7 +1175,7 @@ static void load_all_from_store(int allow_ble_start)
         }
         if (!valid_rp) seed_recent_presets();
         for (i = 0; i < 6u; i++) {
-            if (set.recent_presets[i][0] >= 10u) set.recent_presets[i][0] = 8u;
+            if (set.recent_presets[i][0] >= 10u) set.recent_presets[i][0] = 0u;
             set.recent_presets[i][1] = (uint8_t)(set.recent_presets[i][1] % bank_len(set.recent_presets[i][0]));
         }
         for (i = 0; i < SF_DRUM_VOICES; i++) {
@@ -1375,12 +1380,14 @@ static void revert_to_factory(uint8_t init_mode)
 
 static void send_midi_note_on(uint8_t note, uint8_t vel)
 {
-    plat_midi_send(0x09u | (0x90u << 8) | ((uint32_t)note << 16) | ((uint32_t)vel << 24), TO_USB | TO_BLE);
+    uint8_t ch = set.midi_synth_ch > 0u ? (uint8_t)((set.midi_synth_ch - 1u) & 0x0Fu) : 0u;
+    plat_midi_send(0x09u | ((uint32_t)(0x90u | ch) << 8) | ((uint32_t)note << 16) | ((uint32_t)vel << 24), TO_USB | TO_BLE);
 }
 
 static void send_midi_note_off(uint8_t note)
 {
-    plat_midi_send(0x08u | (0x80u << 8) | ((uint32_t)note << 16), TO_USB | TO_BLE);
+    uint8_t ch = set.midi_synth_ch > 0u ? (uint8_t)((set.midi_synth_ch - 1u) & 0x0Fu) : 0u;
+    plat_midi_send(0x08u | ((uint32_t)(0x80u | ch) << 8) | ((uint32_t)note << 16), TO_USB | TO_BLE);
 }
 
 static void arp_order_add(uint16_t tok)
@@ -1687,7 +1694,10 @@ static void arp_clear_holds(uint8_t turn_off_arp, uint8_t turn_off_latch)
     cn = arp_cur_note;
     if (turn_off_arp || turn_off_latch) arp_cur_note = -1;
     plat_unlock(f);
-    if ((turn_off_arp || turn_off_latch) && cn >= 0) sf_dsp_note_off((uint8_t)cn);
+    if ((turn_off_arp || turn_off_latch) && cn >= 0) {
+        sf_dsp_note_off((uint8_t)cn);
+        send_midi_note_off((uint8_t)cn);
+    }
 }
 
 static void disarm_arp_for_prog(void)
@@ -1894,13 +1904,17 @@ static void midi_in(uint32_t pkt, int port)
         uint32_t w = (uint32_t)(d1 & 127u) >> 5;
         uint32_t bbit = 1u << (uint32_t)(d1 & 31u);
         uint8_t suppress_raw = 0u;
-        uint32_t f = plat_lock();
-        arp_midi_mask[w] |= bbit;
-        if (set.arp_latch) arp_midi_latch_mask[w] |= bbit;
-        arp_order_add((uint16_t)(0x0200u | (d1 & 127u)));
-        plat_unlock(f);
+        uint8_t arp_routed = (arp_active && !(live_mutes & 2u)) ? 1u : 0u;
+        uint8_t prog_routed = (!arp_routed && prog_active && !(live_mutes & 4u) && set.prog_style > 0u) ? 1u : 0u;
+        if (arp_routed) {
+            uint32_t f = plat_lock();
+            arp_midi_mask[w] |= bbit;
+            if (set.arp_latch) arp_midi_latch_mask[w] |= bbit;
+            arp_order_add((uint16_t)(0x0200u | (d1 & 127u)));
+            plat_unlock(f);
+        }
 
-        if (!arp_active && prog_active && set.prog_style > 0u) {
+        if (prog_routed) {
             uint8_t was_empty = (prog_trig_key_cnt == 0u) ? 1u : 0u;
             prog_midi_mask[w] |= bbit;
             prog_recount_held();
@@ -1919,7 +1933,7 @@ static void midi_in(uint32_t pkt, int port)
             }
         }
 
-        if (!arp_active && !suppress_raw) {
+        if (!arp_routed && !suppress_raw) {
             int8_t ivs[4];
             uint32_t cnt = chord_intervals(ivs), i;
             uint8_t in_n = (uint8_t)(d1 & 127u);
@@ -2012,9 +2026,11 @@ static void midi_in(uint32_t pkt, int port)
         uint32_t w = (uint32_t)in_n >> 5;
         uint32_t bbit = 1u << (uint32_t)(in_n & 31u);
         uint32_t f = plat_lock();
-        arp_midi_mask[w] &= ~bbit;
-        if (!set.arp_latch)
-            arp_order_remove((uint16_t)(0x0200u | in_n));
+        if ((arp_midi_mask[w] & bbit) != 0u) {
+            arp_midi_mask[w] &= ~bbit;
+            if (!set.arp_latch)
+                arp_order_remove((uint16_t)(0x0200u | in_n));
+        }
         for (i = 0; i < synth_loop_cnt; i++) {
             if (synth_loop[i].active_src == 2u && synth_loop[i].active_key == in_n) {
                 uint32_t held_ms = rec_tick_ms - synth_loop[i].rec_start_ms;
@@ -2161,11 +2177,13 @@ void app_panic(void)
         midi_live_slots[k].cnt = 0u;
     }
     midi_live_cnt = 0u;
+    int8_t off_arp = arp_cur_note;
     panel_held_mask = 0u;
     arp_order_cnt = 0u;
     arp_cur_note = -1;
     prog_trig_key_cnt = 0u;
     plat_unlock(f);
+    if (off_arp >= 0) send_midi_note_off((uint8_t)off_arp);
     seq_fill_mask = 0u;
     eng.fx_riser_on = 0u;
     eng.fx_wash_on = 0u;
@@ -2450,9 +2468,11 @@ void app_tick(void)
         if (arp_cur_note >= 0) {
             arp_gate_us += 1000u;
             uint64_t g_lim64 = ((uint64_t)rate_us * (uint64_t)set.arp_gate) / 100ULL;
-            if (!any_arp || (uint64_t)arp_gate_us >= g_lim64) {
-                sf_dsp_note_off((uint8_t)arp_cur_note);
+            if (!any_arp || (live_mutes & 2u) || (uint64_t)arp_gate_us >= g_lim64) {
+                uint8_t off_n = (uint8_t)arp_cur_note;
                 arp_cur_note = -1;
+                sf_dsp_note_off(off_n);
+                send_midi_note_off(off_n);
             }
         }
         if (!any_arp) {
@@ -2570,8 +2590,10 @@ void app_tick(void)
                     arp_tick_us -= cur_arp_us;
                     arp_gate_us = 0u;
                     if (arp_cur_note >= 0) {
-                        sf_dsp_note_off((uint8_t)arp_cur_note);
+                        uint8_t off_n = (uint8_t)arp_cur_note;
                         arp_cur_note = -1;
+                        sf_dsp_note_off(off_n);
+                        send_midi_note_off(off_n);
                     }
                     if (set.arp_mode == SF_ARP_RND) {
                         idx = xorshift32() % total;
@@ -2595,7 +2617,7 @@ void app_tick(void)
                     }
                     arp_pos = (uint8_t)((arp_pos + 1u) % (total * 2u));
                     arp_grid_step = (r_idx == 5u && seq_playing) ? (uint32_t)seq_step : (arp_grid_step + 1u);
-                    if (dens >= 100u || (is_downbeat && dens >= 25u) || ((xorshift32() % 100u) < dens)) {
+                    if (!(live_mutes & 2u) && (dens >= 100u || (is_downbeat && dens >= 25u) || ((xorshift32() % 100u) < dens))) {
                         uint8_t vel;
                         if (set.arp_mode == SF_ARP_ORDER && n_ord > 0u) {
                             uint32_t ot = n_ord * octs;
@@ -2612,6 +2634,7 @@ void app_tick(void)
                         else vel = (uint8_t)(96u - ((uint32_t)acc * 36u) / 100u);
                         uint8_t nn = quantize_note((int32_t)base_n + (int32_t)pick_oct * 12);
                         sf_dsp_arp_note_on(nn, vel);
+                        send_midi_note_on(nn, vel);
                         arp_cur_note = (int8_t)nn;
                         arp_trig_seq++;
                     }
@@ -2623,8 +2646,10 @@ void app_tick(void)
         arp_rot_ms = 0u;
         arp_rot_offset = 0u;
         if (arp_cur_note >= 0) {
-            sf_dsp_note_off((uint8_t)arp_cur_note);
+            uint8_t off_n = (uint8_t)arp_cur_note;
             arp_cur_note = -1;
+            sf_dsp_note_off(off_n);
+            send_midi_note_off(off_n);
         }
     }
     {
@@ -2665,8 +2690,6 @@ static struct {
     uint8_t drum_clr_done;
     uint32_t save_hold_start;
     uint8_t save_did_long;
-    uint32_t home_hold_start;
-    uint8_t home_did_long;
     uint8_t home_combo_used;
     uint32_t rec_hold_start;
     uint8_t rec_did_long;
@@ -2836,7 +2859,7 @@ static void show_hud_drumkit(uint32_t now)
     text_copy(ui.hud_code, "KIT ", sizeof(ui.hud_code));
     int_text((int32_t)set.drum_kit + 1, bnum);
     text_cat(ui.hud_code, bnum);
-    text_cat(ui.hud_code, "/10");
+    text_cat(ui.hud_code, "/12");
     text_copy(ui.hud_title, KIT_NAMES[set.drum_kit % SF_DRUM_KITS], sizeof(ui.hud_title));
     text_copy(ui.hud_sub, KIT_SUBS[set.drum_kit % SF_DRUM_KITS], sizeof(ui.hud_sub));
     text_copy(ui.hud_prev, KIT_NAMES[prev_k], sizeof(ui.hud_prev));
@@ -2862,68 +2885,70 @@ static void release_all_keys(void)
     prog_recount_held();
     prog_release_notes();
     if (arp_cur_note >= 0) {
-        sf_dsp_note_off((uint8_t)arp_cur_note);
+        uint8_t off_n = (uint8_t)arp_cur_note;
         arp_cur_note = -1;
+        sf_dsp_note_off(off_n);
+        send_midi_note_off(off_n);
     }
     sf_dsp_all_notes_off();
 }
 
-static void mem_arm_toggle(uint32_t now)
+static void mem_capture(uint32_t now)
 {
     uint32_t i;
-    if (mem_snap.valid) {
-        mem_snap.valid = 0u;
-        show_hud_badge(now, "MEMORY DISARMED", "SAVE RETURNS TO STORE", COL_LABEL, 1100u);
-    } else {
-        mem_copy(&mem_snap.patch, &set.patch, (uint32_t)sizeof(sf_preset_t));
-        mem_snap.cur_patch_gain_db = cur_patch_gain_db;
-        mem_snap.bpm = set.bpm;
-        mem_snap.swing = set.swing;
-        mem_snap.root = set.root;
-        mem_snap.scale = set.scale;
-        mem_snap.chord_mode = set.chord_mode;
-        mem_snap.voice_mode = set.voice_mode;
-        mem_snap.at_dest = set.at_dest;
-        mem_snap.synth_vol = set.synth_vol;
-        mem_snap.prog_vol = set.prog_vol;
-        mem_snap.arp_vol = set.arp_vol;
-        mem_snap.drum_vol = set.drum_vol;
-        mem_snap.duck_amt = set.duck_amt;
-        mem_snap.duck_src = set.duck_src;
-        mem_snap.duck_rel_ms = set.duck_rel_ms;
-        mem_snap.drum_kit = set.drum_kit;
-        mem_snap.drum_bus = set.drum_bus;
-        mem_snap.drum_mute = set.drum_mute;
-        for (i = 0u; i < SF_DRUM_VOICES; i++) {
-            mem_snap.drum_tune[i] = set.drum_tune[i];
-            mem_snap.drum_decay[i] = set.drum_decay[i];
-            mem_snap.drum_tone[i] = set.drum_tone[i];
-            mem_snap.drum_level[i] = set.drum_level[i];
-        }
-        mem_snap.arp_active = arp_active;
-        mem_snap.arp_mode = set.arp_mode;
-        mem_snap.arp_rate = set.arp_rate;
-        mem_snap.arp_octs = set.arp_octs;
-        mem_snap.arp_latch = set.arp_latch;
-        mem_snap.arp_gate = set.arp_gate;
-        mem_snap.arp_density = set.arp_density;
-        mem_snap.arp_accent = set.arp_accent;
-        mem_snap.prog_active = prog_active;
-        mem_snap.prog_style = set.prog_style;
-        mem_snap.prog_bars = set.prog_bars;
-        mem_snap.prog_voicing = set.prog_voicing;
-        mem_snap.prog_mode = set.prog_mode;
-        mem_snap.valid = 1u;
-        show_hud_badge(now, "MEMORY LOCKED", "TAP SAVE TO SNAP BACK", COL_PURPLE, 1250u);
+    mem_copy(&mem_snap.patch, &set.patch, (uint32_t)sizeof(sf_preset_t));
+    mem_snap.cur_patch_gain_db = cur_patch_gain_db;
+    mem_snap.bpm = set.bpm;
+    mem_snap.swing = set.swing;
+    mem_snap.root = set.root;
+    mem_snap.scale = set.scale;
+    mem_snap.chord_mode = set.chord_mode;
+    mem_snap.voice_mode = set.voice_mode;
+    mem_snap.at_dest = set.at_dest;
+    mem_snap.synth_vol = set.synth_vol;
+    mem_snap.prog_vol = set.prog_vol;
+    mem_snap.arp_vol = set.arp_vol;
+    mem_snap.drum_vol = set.drum_vol;
+    mem_snap.duck_amt = set.duck_amt;
+    mem_snap.duck_src = set.duck_src;
+    mem_snap.duck_rel_ms = set.duck_rel_ms;
+    mem_snap.drum_kit = set.drum_kit;
+    mem_snap.drum_bus = set.drum_bus;
+    mem_snap.drum_mute = set.drum_mute;
+    for (i = 0u; i < SF_DRUM_VOICES; i++) {
+        mem_snap.drum_tune[i] = set.drum_tune[i];
+        mem_snap.drum_decay[i] = set.drum_decay[i];
+        mem_snap.drum_tone[i] = set.drum_tone[i];
+        mem_snap.drum_level[i] = set.drum_level[i];
     }
+    mem_snap.arp_active = arp_active;
+    mem_snap.arp_mode = set.arp_mode;
+    mem_snap.arp_rate = set.arp_rate;
+    mem_snap.arp_octs = set.arp_octs;
+    mem_snap.arp_latch = set.arp_latch;
+    mem_snap.arp_gate = set.arp_gate;
+    mem_snap.arp_density = set.arp_density;
+    mem_snap.arp_accent = set.arp_accent;
+    mem_snap.prog_active = prog_active;
+    mem_snap.prog_style = set.prog_style;
+    mem_snap.prog_bars = set.prog_bars;
+    mem_snap.prog_voicing = set.prog_voicing;
+    mem_snap.prog_mode = set.prog_mode;
+    mem_snap.valid = 1u;
+    ui.save_flash_until = now + 900u;
+    text_copy(ui.save_banner, "MEMORISED", sizeof(ui.save_banner));
+    show_hud_badge(now, "MEMORISED", "HOME+SAVE AGAIN TO RECALL", COL_PURPLE, 1250u);
     ui.redraw = 1u;
 }
 
 static void mem_recall(uint32_t now)
 {
     uint32_t i;
+    uint8_t keep_running_latch = (arp_active && set.arp_latch) ? 1u : 0u;
     if (!mem_snap.valid) return;
-    release_all_keys();
+    if (!keep_running_latch) {
+        release_all_keys();
+    }
     mem_copy(&set.patch, &mem_snap.patch, (uint32_t)sizeof(sf_preset_t));
     cur_patch_gain_db = mem_snap.cur_patch_gain_db;
     set.preset_gain_db[preset_flat_idx(set.bank, set.prog)] = cur_patch_gain_db;
@@ -2950,35 +2975,50 @@ static void mem_recall(uint32_t now)
         set.drum_tone[i] = mem_snap.drum_tone[i];
         set.drum_level[i] = mem_snap.drum_level[i];
     }
-    {
+    if (keep_running_latch) {
+        arp_active = 1u;
+        set.arp_latch = 1u;
+        set.arp_mode = mem_snap.arp_mode;
+        set.arp_rate = mem_snap.arp_rate;
+        set.arp_octs = mem_snap.arp_octs;
+        set.arp_gate = mem_snap.arp_gate;
+        set.arp_density = mem_snap.arp_density;
+        set.arp_accent = mem_snap.arp_accent;
+        prog_active = 0u;
+    } else {
+        int8_t off_arp = arp_cur_note;
         uint32_t lf = plat_lock();
         for (i = 0u; i < NKEYS; i++) arp_latch_buf[i] = 0u;
         for (i = 0u; i < 4u; i++) arp_midi_latch_mask[i] = 0u;
         arp_order_cnt = 0u;
         arp_cur_note = -1;
         plat_unlock(lf);
+        if (off_arp >= 0) send_midi_note_off((uint8_t)off_arp);
+        arp_active = mem_snap.arp_active;
+        set.arp_mode = mem_snap.arp_mode;
+        set.arp_rate = mem_snap.arp_rate;
+        set.arp_octs = mem_snap.arp_octs;
+        set.arp_latch = mem_snap.arp_latch;
+        set.arp_gate = mem_snap.arp_gate;
+        set.arp_density = mem_snap.arp_density;
+        set.arp_accent = mem_snap.arp_accent;
+        prog_active = mem_snap.prog_active;
+        set.prog_style = mem_snap.prog_style;
+        set.prog_bars = mem_snap.prog_bars;
+        set.prog_voicing = mem_snap.prog_voicing;
+        set.prog_mode = mem_snap.prog_mode;
+        if (arp_active || set.arp_latch) {
+            arp_active = 1u;
+            prog_active = 0u;
+        }
     }
-    arp_active = mem_snap.arp_active;
-    set.arp_mode = mem_snap.arp_mode;
-    set.arp_rate = mem_snap.arp_rate;
-    set.arp_octs = mem_snap.arp_octs;
-    set.arp_latch = mem_snap.arp_latch;
-    set.arp_gate = mem_snap.arp_gate;
-    set.arp_density = mem_snap.arp_density;
-    set.arp_accent = mem_snap.arp_accent;
-    prog_active = mem_snap.prog_active;
-    set.prog_style = mem_snap.prog_style;
-    set.prog_bars = mem_snap.prog_bars;
-    set.prog_voicing = mem_snap.prog_voicing;
-    set.prog_mode = mem_snap.prog_mode;
-    if (arp_active || set.arp_latch) {
-        arp_active = 1u;
-        prog_active = 0u;
-    }
+    mem_snap.valid = 0u;
     set_dirty = 1u;
     mark_drum_mix_dirty(now);
     sync_engine_cfg();
-    show_hud_badge(now, "MEMORY RECALLED", "MEM STILL ARMED", COL_GREEN, 1050u);
+    ui.save_flash_until = now + 900u;
+    text_copy(ui.save_banner, "RECALLED", sizeof(ui.save_banner));
+    show_hud_badge(now, "RECALLED", "PARAMETERS RESTORED", COL_GREEN, 1050u);
     ui.redraw = 1u;
 }
 
@@ -3799,6 +3839,7 @@ static void input(uint32_t now)
         } else if (ui.conf_type == CONF_CLEAR_LOOP) {
             ui.conf_clear_target = (uint8_t)(((int32_t)ui.conf_clear_target + d + 6) % 3);
             ui.redraw = 1u;
+        } else if (ui.conf_type != CONF_NONE) {
         } else if (ui.page == PAGE_BLE) {
             btdev_choose(btdev_pick() + d);
             ui.redraw = 1u;
@@ -3830,6 +3871,7 @@ static void input(uint32_t now)
         } else if (ui.conf_type == CONF_CLEAR_LOOP) {
             ui.conf_clear_target = (uint8_t)(((int32_t)ui.conf_clear_target + d + 6) % 3);
             ui.redraw = 1u;
+        } else if (ui.conf_type != CONF_NONE) {
         } else if (ui.page == PAGE_SEQ) {
             set.drum_kit = (uint8_t)(((int32_t)set.drum_kit + d + (int32_t)SF_DRUM_KITS * 2) % (int32_t)SF_DRUM_KITS);
             mark_drum_mix_dirty(now);
@@ -3923,10 +3965,10 @@ static void input(uint32_t now)
     /* 3. Combos: HOME+SAVE (Mem Lock), ARP+OCT (Latch), HOME+SEL (A/B Compare), GLO+ARP (Disco), OCT-+OCT+ (Cosmic), GLO+HOME (BLE) */
     if ((((b >> B_HOME) & 1u) && ((down >> B_SAVE) & 1u)) || (((b >> B_SAVE) & 1u) && ((down >> B_HOME) & 1u))) {
         ui.home_combo_used = 1u;
-        ui.home_hold_start = 0u;
         ui.save_did_long = 1u;
         ui.save_hold_start = 0u;
-        mem_arm_toggle(now);
+        if (mem_snap.valid) mem_recall(now);
+        else mem_capture(now);
         down &= ~((1u << B_HOME) | (1u << B_SAVE));
     }
     if ((b >> B_ARP) & 1u) {
@@ -3948,7 +3990,6 @@ static void input(uint32_t now)
     if ((((b >> B_HOME) & 1u) && ((down >> B_SEL) & 1u)) || (((b >> B_SEL) & 1u) && ((down >> B_HOME) & 1u))) {
         sf_preset_t tmp;
         ui.home_combo_used = 1u;
-        ui.home_hold_start = 0u;
         mem_copy(&tmp, &set.patch, (uint32_t)sizeof(sf_preset_t));
         mem_copy(&set.patch, &patch_baseline, (uint32_t)sizeof(sf_preset_t));
         mem_copy(&patch_baseline, &tmp, (uint32_t)sizeof(sf_preset_t));
@@ -4003,7 +4044,6 @@ static void input(uint32_t now)
     if ((down >> B_GLO) & 1u) {
         if ((b >> B_HOME) & 1u) {
             ui.home_combo_used = 1u;
-            ui.home_hold_start = 0u;
             ui.page = PAGE_BLE;
             ui.redraw = 1u;
         } else {
@@ -4026,25 +4066,13 @@ static void input(uint32_t now)
         ui.mute_held = 0u; ui.mute_latched = 0u;
         if ((b >> B_GLO) & 1u) {
             ui.home_combo_used = 1u;
-            ui.home_hold_start = 0u;
             ui.page = PAGE_BLE; ui.redraw = 1u;
         } else {
-            ui.home_hold_start = now;
-            ui.home_did_long = 0u;
             ui.home_combo_used = 0u;
         }
     }
-    if (((b >> B_HOME) & 1u) && ui.home_hold_start && !ui.home_did_long && !ui.home_combo_used) {
-        if ((now - ui.home_hold_start) >= 450u) {
-            ui.home_did_long = 1u;
-            ui.home_hold_start = 0u;
-            mem_arm_toggle(now);
-        } else {
-            ui.redraw = 1u;
-        }
-    }
     if ((up >> B_HOME) & 1u) {
-        if (!ui.home_did_long && !ui.home_combo_used) {
+        if (!ui.home_combo_used) {
             if (ui.page == PAGE_HOME) {
                 ui.sub[PAGE_HOME] = (uint8_t)((ui.sub[PAGE_HOME] + 1u) % 3u);
                 show_hud_badge(now,
@@ -4057,8 +4085,6 @@ static void input(uint32_t now)
                 show_hud_badge(now, "PATCH PERF (1/3)", "", COL_CYAN, 700u);
             }
         }
-        ui.home_hold_start = 0u;
-        ui.home_did_long = 0u;
         ui.home_combo_used = 0u;
     }
     if ((down >> B_SEQ) & 1u) {
@@ -4305,8 +4331,7 @@ static void input(uint32_t now)
     }
     if ((up >> B_SAVE) & 1u) {
         if (!ui.save_did_long && ui.page != PAGE_BLE) {
-            if (mem_snap.valid) mem_recall(now);
-            else open_confirm(now, CONF_SAVE);
+            open_confirm(now, CONF_SAVE);
         }
         ui.save_hold_start = 0u;
     }
@@ -4360,7 +4385,6 @@ static void input(uint32_t now)
             if (mbi >= 0) {
                 if ((kdown >> k) & 1u) {
                     ui.home_combo_used = 1u;
-                    ui.home_hold_start = 0u;
                     live_mutes ^= (uint8_t)(1u << (uint32_t)mbi);
                     sync_engine_cfg();
                     show_hud_badge(now, MUTE_LABELS[mbi], ((live_mutes >> mbi) & 1u) ? "MUTED" : "ACTIVE",
@@ -4429,10 +4453,14 @@ static void input(uint32_t now)
             } else {
                 uint8_t q = quantize_note((int32_t)(53u + k) + (int32_t)set.octave * 12);
                 uint8_t suppress_raw = 0u;
-                arp_held[k] = 1u;
-                if (set.arp_latch) arp_latch_buf[k] = 1u;
-                arp_order_add((uint16_t)(0x0100u | k));
-                if (!arp_active && prog_active && set.prog_style > 0u) {
+                uint8_t arp_routed = (arp_active && !(live_mutes & 2u)) ? 1u : 0u;
+                uint8_t prog_routed = (!arp_routed && prog_active && !(live_mutes & 4u) && set.prog_style > 0u) ? 1u : 0u;
+                if (arp_routed) {
+                    arp_held[k] = 1u;
+                    if (set.arp_latch) arp_latch_buf[k] = 1u;
+                    arp_order_add((uint16_t)(0x0100u | k));
+                }
+                if (prog_routed) {
                     uint8_t was_empty = (prog_trig_key_cnt == 0u) ? 1u : 0u;
                     prog_panel_held[k] = 1u;
                     prog_recount_held();
@@ -4468,7 +4496,7 @@ static void input(uint32_t now)
                         prog_release_notes();
                     }
                 }
-                if (!arp_active && !suppress_raw) {
+                if (!arp_routed && !suppress_raw) {
                     int8_t ivs[4];
                     uint32_t cnt = chord_intervals(ivs);
                     if (rec_armed && !count_in_active) {
@@ -4586,7 +4614,7 @@ static void input(uint32_t now)
             }
         }
 #ifdef APP_TOUCH
-        if (((keys >> k) & 1u) && touch_sensed(k) && ui.page != PAGE_SEQ && !arp_active) {
+        if (((keys >> k) & 1u) && touch_sensed(k) && ui.page != PAGE_SEQ && (!arp_active || (live_mutes & 2u))) {
             uint8_t prs = touch_pressure(k);
             if (prs > 0u) {
                 ui.last_prs = (int32_t)prs;
@@ -5603,13 +5631,6 @@ static void draw_page_strip(uint32_t now)
         cv_text(14, 43, &FONT_S, "HOLD REC TO CLR LOOP...", COL_RED_TXT);
         cv_rect(14, 66, 212, 7, COL_BAR_BG);
         if (w) cv_rect(14, 66, (int32_t)w, 7, COL_RED);
-    } else if (ui.home_hold_start && ((plat_buttons() >> B_HOME) & 1u)) {
-        uint32_t w = ((now - ui.home_hold_start) * 212u) / 450u;
-        if (w > 212u) w = 212u;
-        cv_rect(8, 38, 224, 42, RGB(30, 14, 46));
-        cv_text(14, 43, &FONT_S, mem_snap.valid ? "HOLD HOME: DISARM MEM" : "HOLD HOME: MEM LOCK", COL_PURPLE);
-        cv_rect(14, 66, 212, 7, COL_BAR_BG);
-        if (w) cv_rect(14, 66, (int32_t)w, 7, COL_PURPLE);
     } else if (count_in_active) {
         uint32_t cb = count_in_beat < 1u ? 1u : (count_in_beat > 4u ? 4u : count_in_beat);
         char cmsg[24];
@@ -7049,9 +7070,10 @@ void app_frame(void)
             show_hud_badge(now, btdev_word(ev), btdev_name(), COL_CYAN, 1100u);
     }
     input(now);
-    if (drum_store_dirty && !backup_hold && !seq_playing && !rec_armed &&
+    if (drum_store_dirty && !backup_hold && !seq_playing && !rec_armed && !arp_active &&
         ui.conf_type == CONF_NONE && now >= ui.boot_until &&
-        (now - drum_edit_ms) >= 1500u && sf_dsp_active_voices() == 0u) {
+        (now - drum_edit_ms) >= 1500u &&
+        (sf_dsp_active_voices() == 0u || (now - drum_edit_ms) >= 4000u)) {
         set.magic = SET_MAGIC;
         if (plat_store_save(OBJ_SETTINGS, &set, (uint32_t)sizeof(set)) == 0)
             drum_store_dirty = 0u;
@@ -7065,6 +7087,11 @@ void app_frame(void)
         }
     }
     update_leds(now);
+}
+
+void app_redraw(void)
+{
+    ui.redraw = 1u;
 }
 
 void app_input_only(void)
