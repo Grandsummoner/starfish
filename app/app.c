@@ -150,6 +150,7 @@ static volatile uint8_t count_in_active;
 static volatile uint8_t count_in_beat;
 static volatile uint32_t count_in_acc_us;
 static volatile uint8_t arp_active;
+static volatile uint8_t arp_auto_by_latch;
 static volatile uint8_t arp_held[NKEYS];
 static volatile uint8_t arp_latch_buf[NKEYS];
 static volatile uint32_t arp_midi_mask[4];
@@ -805,6 +806,7 @@ static void mark_drum_mix_dirty(uint32_t now)
 
 static void send_midi_note_on(uint8_t note, uint8_t vel);
 static void send_midi_note_off(uint8_t note);
+static void arp_clear_holds(uint8_t turn_off_arp, uint8_t turn_off_latch);
 
 static void load_preset(uint8_t bank, uint8_t prog)
 {
@@ -843,6 +845,7 @@ static void load_preset(uint8_t bank, uint8_t prog)
     set.arp_octs = sf_arp_octs(&set.patch);
     arp_active = sf_arp_on(&set.patch);
     set.arp_latch = sf_arp_latch(&set.patch);
+    arp_auto_by_latch = (!arp_active && set.arp_latch) ? 1u : 0u;
     if (arp_active || set.arp_latch) {
         arp_active = 1u;
         prog_active = 0u;
@@ -1186,7 +1189,8 @@ static void load_all_from_store(int allow_ble_start)
         mem_copy(&patch_baseline, &set.patch, (uint32_t)sizeof(sf_preset_t));
         patch_compare_ab = 0u;
         arp_active = sf_arp_on(&set.patch);
-        if (arp_active || set.arp_latch) prog_active = 0u;
+        arp_auto_by_latch = (!arp_active && set.arp_latch) ? 1u : 0u;
+        if (arp_active || set.arp_latch) { arp_active = 1u; prog_active = 0u; }
         /* Never call ble_start() inside app_init(): radio IRQs lock top RAM before audio/USB/timer5 init */
         if (allow_ble_start)
             plat_ble_enable(set.ble_off ? 0 : 1);
@@ -1657,7 +1661,12 @@ static void arp_clear_holds(uint8_t turn_off_arp, uint8_t turn_off_latch)
     int8_t cn;
     uint32_t f = plat_lock();
     if (turn_off_arp) arp_active = 0u;
-    if (turn_off_latch) set.arp_latch = 0u;
+    if (turn_off_latch) {
+        set.arp_latch = 0u;
+        arp_auto_by_latch = 0u;
+    } else if (turn_off_arp) {
+        arp_auto_by_latch = 0u;
+    }
     for (i = 0u; i < NKEYS; i++) {
         if (turn_off_arp) arp_held[i] = 0u;
         if (turn_off_latch) arp_latch_buf[i] = 0u;
@@ -3007,6 +3016,7 @@ static void mem_recall(uint32_t now)
         set.prog_bars = mem_snap.prog_bars;
         set.prog_voicing = mem_snap.prog_voicing;
         set.prog_mode = mem_snap.prog_mode;
+        arp_auto_by_latch = (!arp_active && set.arp_latch) ? 1u : 0u;
         if (arp_active || set.arp_latch) {
             arp_active = 1u;
             prog_active = 0u;
@@ -3592,10 +3602,16 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
         } else {
             if (k == 0u) {
                 if (arp_active) arp_clear_holds(1u, 1u);
-                else { arp_active = 1u; disarm_prog_for_arp(); }
+                else { arp_active = 1u; arp_auto_by_latch = 0u; disarm_prog_for_arp(); }
             } else if (k == 1u) {
-                if (set.arp_latch) arp_clear_holds(0u, 1u);
-                else { set.arp_latch = 1u; arp_active = 1u; disarm_prog_for_arp(); }
+                if (set.arp_latch) {
+                    arp_clear_holds(arp_auto_by_latch ? 1u : 0u, 1u);
+                } else {
+                    arp_auto_by_latch = arp_active ? 0u : 1u;
+                    set.arp_latch = 1u;
+                    arp_active = 1u;
+                    disarm_prog_for_arp();
+                }
             } else if (k == 2u) {
                 set.arp_mode = (uint8_t)(((int32_t)set.arp_mode + d + (int32_t)SF_NARP_MODE * 2) % (int32_t)SF_NARP_MODE);
             } else {
@@ -3976,8 +3992,9 @@ static void input(uint32_t now)
             ui.arp_combo_used = 1u;
             ui.arp_hold_start = 0u;
             if (set.arp_latch) {
-                arp_clear_holds(0u, 1u);
+                arp_clear_holds(arp_auto_by_latch ? 1u : 0u, 1u);
             } else {
+                arp_auto_by_latch = arp_active ? 0u : 1u;
                 set.arp_latch = 1u;
                 arp_active = 1u;
                 disarm_prog_for_arp();
@@ -4214,6 +4231,7 @@ static void input(uint32_t now)
                     show_hud_badge(now, "PROGRESSIONS OFF", "BYPASSED", COL_LABEL, 900u);
                 }
             } else if (!arp_active) {
+                arp_auto_by_latch = 1u;
                 arp_active = 1u;
                 set.arp_latch = 1u;
                 disarm_prog_for_arp();
