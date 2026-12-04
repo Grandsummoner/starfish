@@ -3,6 +3,6 @@
  "author": "Grandsummoner",
  "kinds": "synth",
  "play": "https://grandsummoner.github.io/starfish/emu/",
- "image": "docs/card.jpg",
+ "image": "docs/card.png",
  "verify": "hub-ca2157f9"
 }
