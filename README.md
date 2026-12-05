@@ -12,9 +12,9 @@ STARFISH turns the **M-VAVE FM-1** into a complete portable groovebox built on [
 
 - **[`index.html`](https://grandsummoner.github.io/starfish/)** (and `web-installer/index.html`) — **Web MIDI Firmware Installer** *(Main Landing Page)*. Open in Chrome or Edge to install `starfish.fwsc` directly over USB-MIDI, restore M-VAVE stock firmware, or read device crash reports.
 - **[`guide.html`](https://grandsummoner.github.io/starfish/guide.html)** — **Interactive HTML User Guide**. Explore all hardware buttons and live 240×240 OLED visualizations (including the 4-box FX icons), test the 27-key drum sequencer layout, search all **288 ROM presets**, and review USB/Bluetooth MIDI routing.
-- **[`emulator.html`](https://grandsummoner.github.io/starfish/emulator.html)** — **Standalone Emulator + Unified Tabs**. Complete single-file synthesizer simulator with **Guide**, **Install**, and **Emulator** tabs plus external MIDI keyboard support (Notes, Velocity, Pitch Bend, Mod Wheel, Aftertouch, Sustain Pedal). Works online on GitHub Pages or opened locally from disk.
+- **[`emulator.html`](https://grandsummoner.github.io/starfish/emulator.html)** — **Standalone Browser Emulator**. Interactive synth and 12-kit drum sequencer with external MIDI keyboard support (Notes, Velocity, Pitch Bend, Mod Wheel, Aftertouch, Sustain Pedal) and direct `.fwsc` download.
 
-All three pages share the **Guide | Install | Emulator** pill switcher. With **Settings → Pages → Source: GitHub Actions** enabled, `.github/workflows/release.yml` automatically compiles `starfish.fwsc` and publishes `index.html`, `guide.html`, and `emulator.html` together.
+All three pages share the unified **Guide | Install | Emulator** pill switcher. With **Settings → Pages → Source: GitHub Actions** enabled, `.github/workflows/release.yml` automatically compiles `starfish.fwsc` and publishes `index.html`, `guide.html`, and `emulator.html` together.
 
 ---
 
