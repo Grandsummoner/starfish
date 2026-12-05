@@ -1135,7 +1135,7 @@ static PLAT_RAM_CODE void render_drums(float *out_l, float *out_r, uint32_t n)
     uint32_t v, i;
     uint8_t kit = dsp.cfg ? dsp.cfg->drum_kit : 0u;
     uint8_t bus = dsp.cfg ? dsp.cfg->drum_bus : 0u;
-    float drum_gain = dsp.cfg ? ((float)dsp.cfg->drum_vol * 0.01f) * 0.72f * ((dsp.cfg->mute_flags & 8u) ? 0.0f : 1.0f) : 0.60f;
+    float drum_gain = dsp.cfg ? ((float)dsp.cfg->drum_vol * 0.01f) * 0.42f * ((dsp.cfg->mute_flags & 8u) ? 0.0f : 1.0f) : 0.36f;
     /* 12 EDM Drum Kits (matches AudioEngine DRUM_KIT_PROFILES 0..11):
        0:EDM BIG ROOM, 1:UPLIFT TRANCE, 2:HOUSE CLASSIC, 3:TECHNO DRIVING,
        4:FUTURE RAVE, 5:PSYTRANCE, 6:PROGRESSIVE, 7:ACID RAVE,
@@ -1564,7 +1564,7 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             else
                 src_g = (cfg->mute_flags & 1u) ? 0.0f : sf_clamp((float)cfg->synth_vol * 0.01f, 0.0f, 1.0f);
         }
-        float vel_g = (vel_amp_min + (1.0f - vel_amp_min) * vel_norm) * 0.145f * norm_gain * trem * at_amp * src_g;
+        float vel_g = (vel_amp_min + (1.0f - vel_amp_min) * vel_norm) * 0.255f * norm_gain * trem * at_amp * src_g;
         if (vc->vel_g_cur < 0.0f)
             vc->vel_g_cur = vel_g;
         float pan_mod_scale = (cfg->hp_plugged == 0u) ? 0.16f : 0.45f;
@@ -2263,9 +2263,9 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         }
 
         dsp.master_now += (master_target - dsp.master_now) * 0.005f;
-        float out_trim = (cfg->audio_out_mode == 1u) ? (cfg->hp_plugged == 0u ? 0.48f : 0.48f)
-                       : (cfg->audio_out_mode == 2u) ? (cfg->hp_plugged == 0u ? 1.05f : 1.24f)
-                       : (cfg->hp_plugged == 0u ? 0.66f : 0.94f);
+        float out_trim = (cfg->audio_out_mode == 1u) ? (cfg->hp_plugged == 0u ? 0.48f : 0.52f)
+                       : (cfg->audio_out_mode == 2u) ? (cfg->hp_plugged == 0u ? 1.05f : 1.28f)
+                       : (cfg->hp_plugged == 0u ? 0.66f : 0.98f);
         float tl = hl * out_trim;
         float tr = hr * out_trim;
         /* Master bus compressor: ~3.5 ms transient catch, smooth ~160 ms release */
@@ -2273,7 +2273,7 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         float pk = al > ar ? al : ar;
         if (pk > dsp.spk_env) dsp.spk_env += (pk - dsp.spk_env) * 0.0065f;
         else dsp.spk_env = sf_flush(dsp.spk_env * 0.99986f);
-        float comp_th = (cfg->hp_plugged == 0u) ? 0.44f : 0.58f;
+        float comp_th = (cfg->hp_plugged == 0u) ? 0.44f : 0.64f;
         float comp_targ = (dsp.spk_env > comp_th) ? ((comp_th + (dsp.spk_env - comp_th) * 0.25f) / dsp.spk_env) : 1.0f;
         dsp.comp_gain += (comp_targ - dsp.comp_gain) * 0.035f;
         /* Transparent safety ceiling limiter: linear below 0.84, smooth soft-clip only on peaks */

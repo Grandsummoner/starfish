@@ -1083,9 +1083,9 @@ static void settings_defaults(void)
     set.swing = 50u;
     set.seq_length = 16u;
     set.drum_kit = 0u;
-    set.synth_vol = 78u;
+    set.synth_vol = 90u;
     set.arp_vol = 100u;
-    set.drum_vol = 92u;
+    set.drum_vol = 74u;
     set.duck_amt = 35u;
     set.duck_src = 0u;
     set.duck_rel_ms = 180u;
@@ -1154,9 +1154,9 @@ static void load_all_from_store(int allow_ble_start)
         if (set.swing < 50u || set.swing > 75u) set.swing = 50u;
         if (set.seq_length < 1u || set.seq_length > SF_SYNTH_MAX_STEPS) set.seq_length = 16u;
         if (set.drum_kit >= SF_DRUM_KITS) set.drum_kit = 0u;
-        if (set.synth_vol > 100u) set.synth_vol = 78u;
+        if (set.synth_vol > 100u) set.synth_vol = 90u;
         if (set.arp_vol > 100u) set.arp_vol = 100u;
-        if (set.drum_vol > 100u) set.drum_vol = 92u;
+        if (set.drum_vol > 100u) set.drum_vol = 74u;
         if (set.duck_amt > 100u) set.duck_amt = 35u;
         if (set.duck_src >= SF_DRUM_VOICES) set.duck_src = 0u;
         if (set.duck_rel_ms < 60u || set.duck_rel_ms > 480u) set.duck_rel_ms = 180u;
