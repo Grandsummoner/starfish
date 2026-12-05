@@ -166,6 +166,7 @@ static volatile uint32_t arp_gate_us;
 static volatile uint32_t arp_rot_ms;
 static volatile uint8_t arp_rot_offset;
 static volatile uint32_t arp_trig_seq;
+static volatile uint8_t arp_led_reset_req;
 static volatile uint32_t arp_grid_step;
 static volatile uint8_t arp_sync_armed;
 static volatile uint8_t arp_prev_seq_play;
@@ -258,6 +259,8 @@ static uint8_t set_dirty;
 static uint8_t drum_store_dirty;
 static uint32_t drum_edit_ms;
 static uint8_t unsaved_random;
+static uint8_t rand_origin_bank;
+static uint8_t rand_origin_prog;
 static uint8_t pending_nav_dir;
 static int8_t pending_nav_delta;
 static uint16_t rand_count;
@@ -321,13 +324,13 @@ static const char *const BT_MODE_DESC[4] = {
 };
 static const char *const OUT_MODE_NAMES[3] = {"AUTO 0dB", "LINE -6dB", "BOOST +3dB"};
 static const char *const KIT_NAMES[SF_DRUM_KITS] = {
-    "EDM BIG ROOM", "TRANCE 909", "HOUSE CLASSIC", "TECHNO DRIVING",
-    "FUTURE RAVE", "PSYTRANCE", "PROGRESSIVE", "ACID 303/909",
+    "EDM BIG ROOM", "UPLIFT TRANCE", "HOUSE CLASSIC", "TECHNO DRIVING",
+    "FUTURE RAVE", "PSYTRANCE", "PROGRESSIVE", "ACID RAVE",
     "MELODIC TECH", "DUBSTEP / BASS", "HARDSTYLE", "DNB / BREAK"
 };
 static const char *const KIT_SUBS[SF_DRUM_KITS] = {
-    "FESTIVAL SUB + CLAP", "UPLIFTING CLUB 909", "CHICAGO 909 GROOVE", "WAREHOUSE PUNCH + PERC",
-    "MAINSTAGE SUB + SNAP", "LASER KICK + PSY PERC", "DEEP WARM MELODIC", "TB-ACID + 909 CRUNCH",
+    "FESTIVAL SUB + CLAP", "UPLIFTING CLUB PUNCH", "CHICAGO CLUB GROOVE", "WAREHOUSE PUNCH + PERC",
+    "MAINSTAGE SUB + SNAP", "LASER KICK + PSY PERC", "DEEP WARM MELODIC", "SQUELCH + CLUB CRUNCH",
     "TIGHT PUNCH + CRISP HAT", "HEAVY SUB + CRACK SNARE", "CRUNCH KICK + RAVE CLAP", "SNAPPY BREAK + TIGHT SUB"
 };
 static const char *const DRUM_NAMES[SF_DRUM_VOICES] = {
@@ -685,6 +688,27 @@ static uint8_t bankx_next_free(void)
     return 0u;
 }
 
+static uint8_t next_nav_bank(uint8_t cur_bank, int32_t d)
+{
+    uint8_t has_x = bankx_used_count() > 0u ? 1u : 0u;
+    uint8_t b = (uint8_t)(cur_bank % 10u);
+    int32_t steps = d < 0 ? -d : d;
+    int32_t dir = d < 0 ? -1 : 1;
+    int32_t i;
+    if (!has_x) {
+        return (uint8_t)(((int32_t)(b % 9u) + d + 90) % 9);
+    }
+    for (i = 0; i < steps; i++) {
+        if (dir > 0) {
+            b = (uint8_t)((b + 1u) % 10u);
+        } else {
+            if (b == 9u || b == 0u) b = 8u;
+            else b--;
+        }
+    }
+    return b;
+}
+
 static void sync_patch_cfg(void)
 {
     int hp = plat_headphones();
@@ -836,7 +860,7 @@ static void load_preset(uint8_t bank, uint8_t prog)
     set.prog = (uint8_t)(prog % bank_len(set.bank));
     mem_copy(&set.patch, get_preset_ptr(set.bank, set.prog), (uint32_t)sizeof(sf_preset_t));
     mem_copy(&patch_baseline, &set.patch, (uint32_t)sizeof(sf_preset_t));
-    cur_patch_gain_db = (int8_t)clamp((int32_t)set.preset_gain_db[preset_flat_idx(set.bank, set.prog)], -12, 12);
+    cur_patch_gain_db = (set.bank == 9u) ? (int8_t)clamp((int32_t)set.preset_gain_db[SF_ROM_COUNT + (set.prog % SF_BANK_X_SLOTS)], -12, 12) : 0;
     patch_compare_ab = 0u;
     record_recent_preset(set.bank, set.prog);
 
@@ -1185,7 +1209,7 @@ static void load_all_from_store(int allow_ble_start)
         for (i = 0; i < (uint32_t)(SF_ROM_COUNT + SF_BANK_X_SLOTS); i++) {
             set.preset_gain_db[i] = (int8_t)clamp((int32_t)set.preset_gain_db[i], -12, 12);
         }
-        cur_patch_gain_db = set.preset_gain_db[preset_flat_idx(set.bank, set.prog)];
+        cur_patch_gain_db = (set.bank == 9u) ? set.preset_gain_db[SF_ROM_COUNT + (set.prog % SF_BANK_X_SLOTS)] : 0;
         mem_copy(&patch_baseline, &set.patch, (uint32_t)sizeof(sf_preset_t));
         patch_compare_ab = 0u;
         arp_active = sf_arp_on(&set.patch);
@@ -1314,6 +1338,10 @@ static void randomize_patch(void)
     mem_copy(&set.patch, &p, (uint32_t)sizeof(p));
     cur_patch_gain_db = 0;
     rand_count++;
+    if (!unsaved_random) {
+        rand_origin_bank = (uint8_t)(set.bank % 10u);
+        rand_origin_prog = (uint8_t)(set.prog % bank_len(rand_origin_bank));
+    }
     unsaved_random = 1u;
     set_dirty = 1u;
     sync_patch_cfg();
@@ -1350,7 +1378,7 @@ static void revert_to_factory(uint8_t init_mode)
         sf_dsp_gate_reset();
         make_init_patch(&set.patch, "STARFISH INIT");
         cur_patch_gain_db = 0;
-        set.preset_gain_db[preset_flat_idx(set.bank, set.prog)] = 0;
+        if (set.bank == 9u) set.preset_gain_db[SF_ROM_COUNT + (set.prog % SF_BANK_X_SLOTS)] = 0;
         set.arp_mode = SF_ARP_UPDN;
         set.arp_rate = 5u;
         set.arp_octs = 1u;
@@ -1376,9 +1404,8 @@ static void revert_to_factory(uint8_t init_mode)
         load_preset(9u, set.prog);
         save_settings_to_store();
     } else {
-        set.preset_gain_db[preset_flat_idx(set.bank, set.prog)] = 0;
+        /* ROM Banks A..I are strictly read-only; reload untouched ROM factory preset */
         load_preset(set.bank, set.prog);
-        save_settings_to_store();
     }
 }
 
@@ -1699,6 +1726,7 @@ static void arp_clear_holds(uint8_t turn_off_arp, uint8_t turn_off_latch)
         arp_walk_idx = 0u;
         arp_rot_ms = 0u;
         arp_rot_offset = 0u;
+        if (turn_off_arp) arp_led_reset_req = 1u;
     }
     cn = arp_cur_note;
     if (turn_off_arp || turn_off_latch) arp_cur_note = -1;
@@ -2960,7 +2988,7 @@ static void mem_recall(uint32_t now)
     }
     mem_copy(&set.patch, &mem_snap.patch, (uint32_t)sizeof(sf_preset_t));
     cur_patch_gain_db = mem_snap.cur_patch_gain_db;
-    set.preset_gain_db[preset_flat_idx(set.bank, set.prog)] = cur_patch_gain_db;
+    if (set.bank == 9u) set.preset_gain_db[SF_ROM_COUNT + (set.prog % SF_BANK_X_SLOTS)] = cur_patch_gain_db;
     set.bpm = mem_snap.bpm;
     set.swing = mem_snap.swing;
     set.root = mem_snap.root;
@@ -3067,7 +3095,7 @@ static void execute_pending_nav(uint32_t now)
         load_preset(set.bank, next_p);
         show_hud_preset(now);
     } else if (pending_nav_dir == 2u) {
-        uint8_t next_b = (uint8_t)(((int32_t)set.bank + pending_nav_delta + 10) % 10);
+        uint8_t next_b = next_nav_bank(set.bank, pending_nav_delta);
         uint32_t blen = bank_len(next_b);
         uint8_t tp = set.prog < blen ? set.prog : (uint8_t)(blen - 1u);
         release_all_keys();
@@ -3130,6 +3158,8 @@ static void execute_confirm_action(uint32_t now)
         text_copy(ui.save_banner, "SAVED ", sizeof(ui.save_banner));
         text_cat(ui.save_banner, sbuf);
         ui.save_flash_until = now + 950u;
+        set.bank = (uint8_t)(rand_origin_bank % 10u);
+        set.prog = (uint8_t)(rand_origin_prog % bank_len(set.bank));
         execute_pending_nav(now);
     } else if (ctype == CONF_CLEAR_LOOP) {
         uint8_t tgt = ui.conf_clear_target % 3u;
@@ -3601,16 +3631,18 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
             else set.arp_accent = (uint8_t)clamp((int32_t)set.arp_accent + d * 5, 0, 100);
         } else {
             if (k == 0u) {
-                if (arp_active) arp_clear_holds(1u, 1u);
-                else { arp_active = 1u; arp_auto_by_latch = 0u; disarm_prog_for_arp(); }
+                if (d > 0) { arp_active = 1u; arp_auto_by_latch = 0u; disarm_prog_for_arp(); }
+                else arp_clear_holds(1u, 1u);
             } else if (k == 1u) {
-                if (set.arp_latch) {
-                    arp_clear_holds(arp_auto_by_latch ? 1u : 0u, 1u);
-                } else {
-                    arp_auto_by_latch = arp_active ? 0u : 1u;
-                    set.arp_latch = 1u;
-                    arp_active = 1u;
-                    disarm_prog_for_arp();
+                if (d > 0) {
+                    if (!set.arp_latch) {
+                        arp_auto_by_latch = arp_active ? 0u : 1u;
+                        set.arp_latch = 1u;
+                        arp_active = 1u;
+                        disarm_prog_for_arp();
+                    }
+                } else if (set.arp_latch) {
+                    arp_clear_holds((arp_auto_by_latch || !arp_active) ? 1u : 0u, 1u);
                 }
             } else if (k == 2u) {
                 set.arp_mode = (uint8_t)(((int32_t)set.arp_mode + d + (int32_t)SF_NARP_MODE * 2) % (int32_t)SF_NARP_MODE);
@@ -3709,8 +3741,12 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
     } else if (ui.page == PAGE_HOME && sub == 1u) {
         if (k == 0u) {
             cur_patch_gain_db = (int8_t)clamp((int32_t)cur_patch_gain_db + d, -12, 12);
-            set.preset_gain_db[preset_flat_idx(set.bank, set.prog)] = cur_patch_gain_db;
-            mark_drum_mix_dirty(now);
+            if (set.bank == 9u) {
+                set.preset_gain_db[SF_ROM_COUNT + (set.prog % SF_BANK_X_SLOTS)] = cur_patch_gain_db;
+                mark_drum_mix_dirty(now);
+            } else {
+                set_dirty = 1u;
+            }
         }
         else if (k == 1u) sf_set_tilt_eq(p, (int32_t)sf_tilt_eq(p) + (d > 0 ? 1 : -1));
         else if (k == 2u) sf_set_ms_width_idx(p, (int32_t)sf_ms_width_idx(p) + (d > 0 ? 1 : -1));
@@ -3731,7 +3767,7 @@ static void handle_knob(uint32_t now, uint8_t k, int32_t d)
     } else if ((ui.page == PAGE_HOME && sub == 2u) || ui.page == PAGE_ARP || ui.page == PAGE_GLO || ui.page == PAGE_REC) {
         mark_drum_mix_dirty(now);
     }
-    if ((ui.page == PAGE_HOME && (sub == 0u || (sub == 1u && k > 0u))) ||
+    if ((ui.page == PAGE_HOME && (sub == 0u || sub == 1u)) ||
         ui.page == PAGE_FX || ui.page == PAGE_SEL ||
         ui.page == PAGE_ENV || ui.page == PAGE_LFO || ui.page == PAGE_EDIT) {
         sync_patch_cfg();
@@ -3898,7 +3934,7 @@ static void input(uint32_t now)
             pending_nav_dir = 2u; pending_nav_delta = (int8_t)d;
             open_confirm(now, CONF_RAND_LEAVE);
         } else {
-            uint8_t next_b = (uint8_t)(((int32_t)set.bank + d + 20) % 10);
+            uint8_t next_b = next_nav_bank(set.bank, d);
             uint32_t blen = bank_len(next_b);
             uint8_t tp = set.prog < blen ? set.prog : (uint8_t)(blen - 1u);
             release_all_keys();
@@ -6722,7 +6758,7 @@ static void draw_center_stage(uint32_t now, float rms)
         cv_rect(165, 131, 58, 5, COL_BAR_BG);
         if (pnw > 0) cv_rect(165, 131, pnw, 5, COL_CYAN);
 
-        cv_text(12, 149, &FONT_XS, "GAIN:AUTO | PARAMS->BANK X", COL_MUTED);
+        cv_text(12, 149, &FONT_XS, set.bank == 9u ? "BANK X:AUTO SAVE" : "ROM LOCKED | SAVE->BANK X", COL_MUTED);
     } else {
         /* HOME 1/3: Live 32-band Spectrum + Live Dual-Filter Response Curve + Oscilloscope + Playhead Strip */
         uint8_t mc1 = vis.mod_cut1;
@@ -6958,14 +6994,18 @@ static void update_leds(uint32_t now)
     else if (ui.page == PAGE_ARP) active_page_bit = (1u << B_ARP);
     else if (ui.page == PAGE_REC) active_page_bit = (1u << B_REC);
 
-    if (arp_trig_seq != ui.arp_last_trig_seq) {
+    if (arp_led_reset_req || !arp_active) {
+        arp_led_reset_req = 0u;
+        ui.arp_last_trig_seq = arp_trig_seq;
+        ui.arp_step_led_until = 0u;
+    } else if (arp_trig_seq != ui.arp_last_trig_seq) {
         ui.arp_last_trig_seq = arp_trig_seq;
         ui.arp_step_led_until = now + 85u;
     }
     btn |= active_page_bit;
-    if (now < ui.arp_step_led_until) btn |= (1u << B_ARP);
+    if (arp_active && now < ui.arp_step_led_until) btn |= (1u << B_ARP);
     else if (arp_active && arp_order_cnt == 0u) btn |= (1u << B_ARP);
-    else if (prog_active && set.prog_style > 0u && ((ui.page == PAGE_ARP && ui.sub[PAGE_ARP] == 2u) || prog_held_cnt > 0u)) btn |= (1u << B_ARP);
+    else if (prog_active && set.prog_style > 0u && ui.page == PAGE_ARP && ui.sub[PAGE_ARP] == 2u) btn |= (1u << B_ARP);
     if (set_dirty || mem_snap.valid) btn |= (1u << B_SAVE);
     if (rec_armed || count_in_active) btn |= (1u << B_REC);
     if (seq_playing) btn |= LED_PLAY_GREEN;

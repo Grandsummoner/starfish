@@ -1134,8 +1134,8 @@ static PLAT_RAM_CODE void render_drums(float *out_l, float *out_r, uint32_t n)
     uint8_t bus = dsp.cfg ? dsp.cfg->drum_bus : 0u;
     float drum_gain = dsp.cfg ? ((float)dsp.cfg->drum_vol * 0.01f) * 0.72f * ((dsp.cfg->mute_flags & 8u) ? 0.0f : 1.0f) : 0.60f;
     /* 12 EDM Drum Kits (matches AudioEngine DRUM_KIT_PROFILES 0..11):
-       0:EDM BIG ROOM, 1:TRANCE 909, 2:HOUSE CLASSIC, 3:TECHNO DRIVING,
-       4:FUTURE RAVE, 5:PSYTRANCE, 6:PROGRESSIVE, 7:ACID 303/909,
+       0:EDM BIG ROOM, 1:UPLIFT TRANCE, 2:HOUSE CLASSIC, 3:TECHNO DRIVING,
+       4:FUTURE RAVE, 5:PSYTRANCE, 6:PROGRESSIVE, 7:ACID RAVE,
        8:MELODIC TECH, 9:DUBSTEP / BASS, 10:HARDSTYLE, 11:DNB / BREAK */
     static const float K_END[SF_DRUM_KITS] = {
         42.0f, 51.0f, 52.0f, 47.0f, 40.0f, 46.0f, 46.0f, 45.0f, 47.0f, 38.0f, 44.0f, 54.0f
@@ -1164,7 +1164,7 @@ static PLAT_RAM_CODE void render_drums(float *out_l, float *out_r, uint32_t n)
 
     if (kit >= SF_DRUM_KITS) kit = 0u;
     uint8_t is_big  = (kit == 0u || kit == 4u) ? 1u : 0u;
-    uint8_t is_909  = (kit == 1u || kit == 2u || kit == 7u) ? 1u : 0u;
+    uint8_t is_club = (kit == 1u || kit == 2u || kit == 7u) ? 1u : 0u;
     uint8_t is_upl  = (kit == 0u || kit == 1u || kit == 4u) ? 1u : 0u;
     uint8_t is_psy  = (kit == 5u) ? 1u : 0u;
     uint8_t is_hard = (kit == 3u || kit == 10u) ? 1u : 0u;
@@ -1226,12 +1226,12 @@ static PLAT_RAM_CODE void render_drums(float *out_l, float *out_r, uint32_t n)
                     s = sf_ram_sin_turns(d->ph1 + 0.42f * d->pitch_env * sf_ram_sin_turns(d->ph2)) * d->env * 1.08f;
                 } else {
                     s = sf_ram_sin_turns(d->ph1) * d->env * 1.08f * sub_b;
-                    if ((is_909 || is_upl || is_hard || is_brk) && d->pitch_env > 0.72f) {
+                    if ((is_club || is_upl || is_hard || is_brk) && d->pitch_env > 0.72f) {
                         float p45 = d->ph1 * 4.5f;
                         p45 -= (float)(int32_t)p45;
                         s += (nse * 0.20f + sf_ram_sin_turns(p45) * 0.26f) * (d->pitch_env - 0.72f) * 2.8f;
                     }
-                    if (is_hard || is_acid || is_upl || is_909 || bus == SF_BUS_WARM)
+                    if (is_hard || is_acid || is_upl || is_club || bus == SF_BUS_WARM)
                         s = sf_soft_clip(s * (is_hard ? 1.24f : is_acid ? 1.18f : 1.12f));
                 }
             } else if (v == 1u) {
@@ -1257,7 +1257,7 @@ static PLAT_RAM_CODE void render_drums(float *out_l, float *out_r, uint32_t n)
                     float nmix = is_bass ? 0.46f : 0.58f;
                     s = svf_tick_c(&d->bp, nse * nmix + metal * 0.62f, &dc) * d->env * 0.70f;
                 } else {
-                    s = svf_tick_c(&d->bp, nse, &dc) * d->env * ((is_upl || is_909 || is_hard) ? 0.74f : 0.62f);
+                    s = svf_tick_c(&d->bp, nse, &dc) * d->env * ((is_upl || is_club || is_hard) ? 0.74f : 0.62f);
                 }
             } else if (v == 4u) {
                 float burst = (d->pitch_env > 0.72f ? ((uint32_t)(d->pitch_env * (is_big ? 44.0f : 38.0f)) & 1u ? 1.0f : 0.24f) : 1.0f);
@@ -1281,7 +1281,7 @@ static PLAT_RAM_CODE void render_drums(float *out_l, float *out_r, uint32_t n)
                 float fm = is_bass
                     ? (((d->ph1 < 0.5f ? 1.0f : -1.0f) + (d->ph2 < 0.5f ? 1.0f : -1.0f)) * 0.46f)
                     : sf_ram_sin_turns(d->ph1 + (is_psy ? 0.78f : 0.58f) * sf_ram_sin_turns(d->ph2));
-                s = svf_tick_c(&d->bp, nse * (is_upl || is_909 ? 0.44f : 0.28f) + fm * 0.60f, &dc) * d->env * 0.56f;
+                s = svf_tick_c(&d->bp, nse * (is_upl || is_club ? 0.44f : 0.28f) + fm * 0.60f, &dc) * d->env * 0.56f;
             } else {
                 float rm1 = is_psy ? 1640.0f : is_hard ? 520.0f : 1420.0f;
                 float rm2 = is_psy ? 2480.0f : is_hard ? 1720.0f : 680.0f;
