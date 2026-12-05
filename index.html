@@ -139,6 +139,35 @@
     transition: opacity 150ms ease;
   }
   .top-cta:hover { opacity: 0.9; text-decoration: none; }
+  .tab-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .tab-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--muted);
+    text-decoration: none;
+    white-space: nowrap;
+    transition: color 150ms ease, background 150ms ease;
+  }
+  .tab-pill:hover { color: var(--fg); text-decoration: none; }
+  .tab-pill.active {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
 
   main {
     max-width: 1180px;
@@ -368,14 +397,13 @@
 <header class="topbar">
   <div class="topbar-inner">
     <a href="#top" class="brand">STARFISH</a>
-    <nav class="topnav" aria-label="Installer navigation">
-      <a href="#flash-fwsc">Flash STARFISH</a>
-      <a href="#stock-restore">Stock Restore</a>
-      <a href="#crash-report">Diagnostics</a>
+    <nav class="tab-pills" aria-label="Primary pages">
+      <a href="./guide.html" class="tab-pill">Guide</a>
+      <a href="./index.html" class="tab-pill active" aria-current="page">Install</a>
+      <a href="./emulator.html" class="tab-pill">Emulator</a>
     </nav>
     <div class="top-actions">
       <button type="button" class="top-link" id="lang" lang="ja">日本語</button>
-      <a href="./guide.html" class="top-cta">User Guide</a>
     </div>
   </div>
 </header>
@@ -471,7 +499,7 @@
 
 <footer>
   <span>STARFISH is built on fm1-base &amp; felucca-bsp by Leo Kuroshita (@kurogedelic), <a href="https://hugelton.com" target="_blank" rel="noopener">Hügelton Instruments</a> · <span data-t="license"></span></span>
-  <span>M-VAVE and FM-1 are trademarks of their respective owners · <a href="./guide.html">Open Interactive User Guide</a></span>
+  <span>M-VAVE and FM-1 are trademarks of their respective owners · <a href="./guide.html">Guide</a> · <a href="./emulator.html">Emulator</a></span>
 </footer>
 <script>
 // SPDX-License-Identifier: MPL-2.0
