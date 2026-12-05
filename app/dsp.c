@@ -353,6 +353,7 @@ static struct {
     float wash_env, wash_lp_l, wash_lp_r;
     float spk_env, comp_gain;
     float spk_lp_l, spk_lp_r;
+    float hp_low_l, hp_low_r;
     float shim_mix_cur, cloud_mix_cur, del_mix_cur, rev_mix_cur;
 } dsp;
 
@@ -492,6 +493,7 @@ void sf_dsp_init(sf_engine_cfg_t *cfg)
     dsp.spk_env = 0.0f;
     dsp.comp_gain = 1.0f;
     dsp.spk_lp_l = dsp.spk_lp_r = 0.0f;
+    dsp.hp_low_l = dsp.hp_low_r = 0.0f;
     dsp.shim_mix_cur = -1.0f;
     dsp.cloud_mix_cur = -1.0f;
     dsp.del_mix_cur = -1.0f;
@@ -611,6 +613,7 @@ void sf_dsp_panic(void)
     dsp.spk_env = 0.0f;
     dsp.comp_gain = 1.0f;
     dsp.spk_lp_l = dsp.spk_lp_r = 0.0f;
+    dsp.hp_low_l = dsp.hp_low_r = 0.0f;
     dsp.vis.gate_step = 0u;
     plat_unlock(f);
 }
@@ -2249,12 +2252,20 @@ PLAT_RAM_CODE void sf_dsp_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             float spk_warm = m_spk * 0.32f + dsp.spk_lp_l * 0.68f;
             hl = spk_warm;
             hr = spk_warm;
+        } else {
+            /* Warm & full Headphone / Line-Out voicing: +2.4 dB <138 Hz body + gentle +0.9 dB >5.8 kHz air (smooth V-shape) */
+            dsp.hp_low_l = sf_flush(dsp.hp_low_l + 0.0195f * (hl - dsp.hp_low_l));
+            dsp.hp_low_r = sf_flush(dsp.hp_low_r + 0.0195f * (hr - dsp.hp_low_r));
+            dsp.spk_lp_l = sf_flush(dsp.spk_lp_l + 0.56f * (hl - dsp.spk_lp_l));
+            dsp.spk_lp_r = sf_flush(dsp.spk_lp_r + 0.56f * (hr - dsp.spk_lp_r));
+            hl = hl + 0.32f * dsp.hp_low_l + 0.11f * (hl - dsp.spk_lp_l);
+            hr = hr + 0.32f * dsp.hp_low_r + 0.11f * (hr - dsp.spk_lp_r);
         }
 
         dsp.master_now += (master_target - dsp.master_now) * 0.005f;
-        float out_trim = (cfg->audio_out_mode == 1u) ? (cfg->hp_plugged == 0u ? 0.48f : 0.50f)
-                       : (cfg->audio_out_mode == 2u) ? (cfg->hp_plugged == 0u ? 1.05f : 1.32f)
-                       : (cfg->hp_plugged == 0u ? 0.66f : 1.0f);
+        float out_trim = (cfg->audio_out_mode == 1u) ? (cfg->hp_plugged == 0u ? 0.48f : 0.48f)
+                       : (cfg->audio_out_mode == 2u) ? (cfg->hp_plugged == 0u ? 1.05f : 1.24f)
+                       : (cfg->hp_plugged == 0u ? 0.66f : 0.94f);
         float tl = hl * out_trim;
         float tr = hr * out_trim;
         /* Master bus compressor: ~3.5 ms transient catch, smooth ~160 ms release */
