@@ -1,8 +1,8 @@
 {
- "what": "All-in-One Magic Box.",
+ "what": "All-in-One Magic Box. Offers USB-Audio, Big Screen, BT MIDI and many great features ~ try it!",
  "author": "Grandsummoner",
  "kinds": "synth",
- "play": "https://grandsummoner.github.io/starfish/emulator.html/",
+ "play": "https://grandsummoner.github.io/starfish/emulator.html",
  "image": "docs/card.png",
  "verify": "hub-ca2157f9"
 }
