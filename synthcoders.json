@@ -1,0 +1,13 @@
+{
+  "$schema": "https://synthcoders.com/schema/synthcoders.v1.json",
+  "name": "Starfish",
+  "device": "m-vave/fm-1",
+  "category": "Groovebox",
+  "summary": "All-in-One Magic Box.",
+  "screenshots": ["docs/card.png"],
+    "compatibility": {
+    "hardware": ["rev-a", "rev-b"],
+    "requires_stock_firmware": ">=15"
+  },
+  "install": "https://grandsummoner.github.io/starfish/emulator.html",
+}
