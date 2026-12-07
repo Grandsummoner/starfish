@@ -2,7 +2,7 @@
  "what": "All-in-One Magic Box.",
  "author": "Grandsummoner",
  "kinds": "synth",
- "play": "https://grandsummoner.github.io/starfish/emu/",
+ "play": "https://https://grandsummoner.github.io/starfish/emulator.html/",
  "image": "docs/card.png",
  "verify": "hub-ca2157f9"
 }
