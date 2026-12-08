@@ -1,8 +1,9 @@
 {
- "what": "All-in-One Magic Box. Offers USB-Audio, Big Screen, BT MIDI and many great features ~ try it!",
+ "what": "All-in-One Pocket Electronic Workstation: VA synth with dual filters, Gate FX, novel arpeggiator, chord progressions, live looper, drum machine, USB Audio, big screen & BT MIDI. Try it!",
  "author": "Grandsummoner",
  "kinds": "synth",
  "play": "https://grandsummoner.github.io/starfish/emulator.html",
+ "cheat": "https://grandsummoner.github.io/starfish/guide.html",
  "image": "docs/card.png",
  "verify": "hub-ca2157f9"
 }
